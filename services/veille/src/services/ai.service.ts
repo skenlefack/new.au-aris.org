@@ -3,6 +3,8 @@ import type { FastifyBaseLogger } from 'fastify';
 
 const DOMAINS = ['animal-health', 'livestock-prod', 'trade-sps', 'fisheries', 'governance', 'wildlife', 'apiculture', 'climate-env', 'knowledge-hub'];
 const CATEGORIES = ['outbreak', 'trade', 'market', 'policy', 'climate', 'wildlife', 'production', 'other'];
+/** Signals at or above this priority get an AI summary. */
+export const AI_MIN_PRIORITY = parseInt(process.env['VEILLE_AI_MIN_PRIORITY'] ?? '45', 10);
 
 export interface AiVerdict {
   relevant: boolean;
@@ -40,6 +42,22 @@ export class AiEnrichmentService {
     if (!this.isEnabled || this.queue.includes(signalId) || this.queue.length >= 500) return;
     this.queue.push(signalId);
     void this.drain();
+  }
+
+  /** Queue open stories of the last days that have no AI summary yet (after a restart or a lower threshold). */
+  async enqueueBacklog(days = 7): Promise<number> {
+    if (!this.isEnabled) return 0;
+    const rows = await (this.prisma as any).watchSignal.findMany({
+      where: {
+        clusterId: null, aiSummary: null, priority: { gte: AI_MIN_PRIORITY },
+        status: { in: ['NEW', 'IN_REVIEW', 'TO_VERIFY'] }, collectedAt: { gte: new Date(Date.now() - days * 86_400_000) },
+      },
+      orderBy: { priority: 'desc' },
+      take: 200,
+      select: { id: true },
+    });
+    for (const r of rows) this.enqueue(r.id);
+    return rows.length;
   }
 
   private async drain(): Promise<void> {

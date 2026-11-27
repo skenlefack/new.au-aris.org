@@ -181,29 +181,43 @@ export function concernsAfrica(normText: string, countries: string[]): boolean {
 /* ── Category and severity ── */
 
 const CATEGORY_TERMS: Array<[string, string[]]> = [
-  ['outbreak', ['outbreak', 'foyer', 'epidemic', 'epidemie', 'epizootic', 'epizootie', 'cases', 'cas confirmes', 'mortality', 'mortalite', 'die off', 'surto', 'quarantine', 'quarantaine', 'culling', 'abattage sanitaire']],
-  ['trade', ['export', 'import', 'ban', 'embargo', 'interdiction', 'sps', 'certificate', 'certificat', 'tariff', 'border', 'frontiere', 'afcfta', 'zlecaf']],
-  ['market', ['price', 'prix', 'market', 'marche', 'cost', 'cout', 'inflation']],
-  ['policy', ['law', 'loi', 'regulation', 'reglementation', 'policy', 'politique', 'decree', 'decret', 'strategy', 'strategie', 'ministry', 'ministere']],
-  ['climate', ['drought', 'secheresse', 'flood', 'inondation', 'rainfall', 'pluviometrie', 'heatwave', 'canicule', 'locust', 'criquet', 'el nino']],
-  ['wildlife', ['poaching', 'braconnage', 'trafficking', 'trafic', 'ivory', 'ivoire', 'cites', 'protected area', 'aire protegee']],
-  ['production', ['vaccination', 'vaccine', 'vaccin', 'census', 'recensement', 'production', 'yield', 'rendement', 'herd', 'cheptel']],
+  ['outbreak', ['outbreak', 'outbreaks', 'foyer', 'foyers', 'epidemic', 'epidemie', 'epizootic', 'epizootie', 'cases', 'cas confirmes', 'mortality',
+    'mortalite', 'die off', 'surto', 'surtos', 'quarantine', 'quarantaine', 'culling', 'abattage sanitaire', 'kills', 'deaths', 'detected', 'detecte',
+    'confirmed', 'confirme', 'flare up', 'resurgence', 'spread', 'propagation', 'zoonotic', 'zoonose', 'sick animals', 'animaux malades', 'surveillance']],
+  ['trade', ['export', 'exports', 'import', 'imports', 'ban', 'embargo', 'interdiction', 'sps', 'certificate', 'certificat', 'tariff', 'border', 'frontiere',
+    'afcfta', 'zlecaf', 'exportacao', 'importacao', 'importations', 'exportations', 'shipment', 'cargaison', 'livestock trade', 'commerce du betail']],
+  ['market', ['price', 'prices', 'prix', 'market', 'markets', 'marche', 'marches', 'cost', 'cout', 'inflation', 'preco', 'precos', 'mercado', 'value chain',
+    'chaine de valeur', 'investment', 'investors', 'investissement', 'investimento', 'revenue', 'revenus', 'business', 'industry', 'industrie', 'filiere']],
+  ['policy', ['law', 'loi', 'regulation', 'reglementation', 'policy', 'politique', 'decree', 'decret', 'strategy', 'strategie', 'ministry', 'ministere',
+    'minister', 'ministre', 'ministro', 'government', 'gouvernement', 'governo', 'summit', 'sommet', 'conference', 'agreement', 'accord', 'protocol',
+    'protocole', 'pledge', 'engagement', 'projet de loi', 'lei', 'prosecution', 'poursuites', 'court', 'tribunal', 'convention']],
+  ['climate', ['drought', 'secheresse', 'seca', 'flood', 'floods', 'inondation', 'inondations', 'cheias', 'rainfall', 'pluviometrie', 'heatwave', 'canicule',
+    'locust', 'criquet', 'el nino', 'la nina', 'climate', 'climat', 'clima', 'rangeland', 'parcours', 'pasture', 'paturage', 'water stress', 'famine']],
+  ['wildlife', ['poaching', 'poachers', 'braconnage', 'braconniers', 'trafficking', 'trafic', 'ivory', 'ivoire', 'cites', 'protected area', 'aire protegee',
+    'national park', 'parc national', 'rhino', 'elephant', 'elephants', 'pangolin', 'lion', 'lions', 'wildlife', 'faune', 'conservation',
+    'human wildlife conflict', 'conflit homme faune', 'caca furtiva', 'illegal fishing', 'peche illegale', 'pesca ilegal', 'iuu']],
+  ['production', ['vaccination', 'vaccine', 'vaccin', 'vacina', 'census', 'recensement', 'production', 'producao', 'yield', 'rendement', 'herd', 'cheptel',
+    'farmers', 'eleveurs', 'criadores', 'aquaculture', 'aquacultura', 'fish farming', 'pisciculture', 'beekeeping', 'beekeepers', 'apiculteurs',
+    'honey', 'miel', 'mel', 'hatchery', 'aliment du betail', 'breeding', 'genetics', 'slaughter', 'abattoir', 'dairy', 'lait', 'poultry', 'volaille']],
 ];
+
+/** Category of a domain when no term decides (an aquaculture story with no trade or policy angle is production news). */
+const DOMAIN_CATEGORY: Record<string, string> = {
+  'animal-health': 'outbreak', 'trade-sps': 'trade', wildlife: 'wildlife', 'climate-env': 'climate',
+  fisheries: 'production', apiculture: 'production', 'livestock-prod': 'production', governance: 'policy',
+};
 
 const ALERT_TERMS = ['outbreak', 'foyer', 'epidemic', 'epidemie', 'deaths', 'dead', 'morts', 'mortality', 'mortalite', 'emergency', 'urgence', 'confirmed', 'confirme', 'spread', 'propagation', 'ban', 'embargo'];
 const WATCH_TERMS = ['suspected', 'suspect', 'suspicion', 'risk', 'risque', 'alert', 'alerte', 'warning', 'surveillance'];
 
-export function classifyCategory(normText: string): string {
-  let best = 'other';
-  let bestHits = 0;
-  for (const [category, terms] of CATEGORY_TERMS) {
-    const hits = terms.filter((t) => containsTerm(normText, t)).length;
-    if (hits > bestHits) {
-      best = category;
-      bestHits = hits;
-    }
-  }
-  return best;
+/** Category with the most term hits; a tie goes to the domain's own category, no hit falls back on it. */
+export function classifyCategory(normText: string, domain?: string): string {
+  const fallback = (domain && DOMAIN_CATEGORY[domain]) || 'other';
+  const hits = new Map(CATEGORY_TERMS.map(([category, terms]) => [category, terms.filter((t) => containsTerm(normText, t)).length]));
+  const max = Math.max(...hits.values());
+  if (max === 0) return fallback;
+  if (hits.get(fallback) === max) return fallback;
+  return CATEGORY_TERMS.find(([category]) => hits.get(category) === max)![0];
 }
 
 export function classifySeverity(normText: string): number {

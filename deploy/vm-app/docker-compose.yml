@@ -556,7 +556,7 @@ services:
       OLLAMA_URL: http://10.202.101.142:11434
       VEILLE_AI_ENABLED: "1"
       VEILLE_AI_MODEL: qwen2.5:32b
-      VEILLE_AI_MIN_PRIORITY: "55"
+      VEILLE_AI_MIN_PRIORITY: "25"
     volumes: *service-volumes
     labels:
       - "traefik.enable=true"

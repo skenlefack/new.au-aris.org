@@ -1,6 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '@aris/auth-middleware';
-import { corroborationBonus, countryText, detectCountries, findClusterLead, titleKey, titleTokens, type ClusterEntry } from '../lib/text';
+import {
+  classifyCategory, corroborationBonus, countryText, detectCountries, findClusterLead, normalize, titleKey, titleTokens, type ClusterEntry,
+} from '../lib/text';
 
 export const SIGNAL_STATUSES = ['NEW', 'IN_REVIEW', 'TO_VERIFY', 'VALIDATED', 'REJECTED', 'INTEGRATED'] as const;
 export type SignalStatus = (typeof SIGNAL_STATUSES)[number];
@@ -293,7 +295,7 @@ export class VeilleService {
   }
 
   /**
-   * Rebuild groups and detected countries for untriaged signals (status NEW, no triage action), oldest first:
+   * Rebuild groups, detected countries and categories for untriaged signals (status NEW, no triage action), oldest first:
    * used after a change in the grouping or country rules. Reviewed signals keep their countries and group.
    */
   async regroup(windowDays = 14) {
@@ -301,7 +303,7 @@ export class VeilleService {
       orderBy: { collectedAt: 'asc' },
       select: {
         id: true, title: true, excerpt: true, titleKey: true, status: true, clusterId: true, priority: true, clusterSize: true,
-        countries: true, collectedAt: true, source: { select: { countryCode: true } }, _count: { select: { actions: true } },
+        countries: true, category: true, domain: true, collectedAt: true, source: { select: { countryCode: true } }, _count: { select: { actions: true } },
       },
     });
     const untouched = (r: any) => r.status === 'NEW' && r._count.actions === 0;
@@ -323,6 +325,7 @@ export class VeilleService {
 
     let regrouped = 0;
     let recountried = 0;
+    let recategorized = 0;
     for (const r of rows) {
       const data: Record<string, unknown> = {};
       const lead = leadOf.get(r.id) ?? null;
@@ -335,10 +338,12 @@ export class VeilleService {
       if (untouched(r)) {
         const countries = [...new Set([...detectCountries(countryText(r.title, r.excerpt ?? '')), ...(r.source?.countryCode ? [r.source.countryCode] : [])])];
         if (countries.join() !== r.countries.join()) { data.countries = countries; recountried++; }
+        const category = classifyCategory(normalize(`${r.title} ${r.excerpt ?? ''}`), r.domain);
+        if (category !== r.category) { data.category = category; recategorized++; }
       }
       if (Object.keys(data).length) await this.db.watchSignal.update({ where: { id: r.id }, data });
     }
-    return { data: { scanned: rows.length, regrouped, recountried, groups: sizes.size } };
+    return { data: { scanned: rows.length, regrouped, recountried, recategorized, groups: sizes.size } };
   }
 
   /** Integrate a validated signal into a collecte campaign or the published watch dataset. */

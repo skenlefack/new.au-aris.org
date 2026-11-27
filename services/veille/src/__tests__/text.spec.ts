@@ -117,3 +117,17 @@ describe('countryText', () => {
     expect(detectCountries(normalize('Oil spill in the Niger Delta reaches the Gulf of Guinea, Nigeria says'))).toEqual(['NG']);
   });
 });
+
+describe('category rules', () => {
+  it('reads domain words in EN, FR and PT', () => {
+    expect(classifyCategory(normalize('Lion and tiger cubs rescued in South Africa trafficking investigation'))).toBe('wildlife');
+    expect(classifyCategory(normalize('Huit pays adoptent à Tunis un protocole contre le braconnage des oiseaux'), 'wildlife')).toBe('wildlife');
+    expect(classifyCategory(normalize('Huit pays adoptent à Tunis un protocole contre le braconnage des oiseaux'))).toBe('policy');
+    expect(classifyCategory(normalize('Misuse of pesticides threatens Kenya honey production'))).toBe('production');
+    expect(classifyCategory(normalize('Oyetola woos Polish investors to Nigeria fisheries sector'))).toBe('market');
+  });
+  it('falls back on the domain when no term decides', () => {
+    expect(classifyCategory(normalize('Somalia marks World Fisheries Day'), 'fisheries')).toBe('production');
+    expect(classifyCategory(normalize('Somalia marks World Fisheries Day'))).toBe('other');
+  });
+});

@@ -69,7 +69,11 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(registerVeilleRoutes);
 
   if (process.env['VEILLE_SCANNER'] !== '0') {
-    app.addHook('onReady', async () => scanner.start());
+    app.addHook('onReady', async () => {
+      scanner.start();
+      // summaries for open stories collected before a restart
+      setTimeout(() => void ai.enqueueBacklog().then((n) => n && app.log.info(`[veille-ai] ${n} signals queued for summary`)).catch(() => {}), 30_000);
+    });
   }
   app.addHook('onClose', async () => {
     scanner.stop();

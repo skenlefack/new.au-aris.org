@@ -9,12 +9,11 @@ import {
   matchWatchList, normalize, priorityScore, relevanceScore, titleKey, titleTokens, urlHash, type ClusterEntry, type RuleMatch,
   type WatchListRule,
 } from '../lib/text';
-import type { AiEnrichmentService } from './ai.service';
+import { AI_MIN_PRIORITY, type AiEnrichmentService } from './ai.service';
 
 const SERVICE_NAME = 'veille-service';
 const DUPLICATE_WINDOW_DAYS = 14;
 const ARIS_LANGUAGES = new Set(['en', 'fr', 'pt', 'ar', 'es', 'sw']);
-const AI_MIN_PRIORITY = parseInt(process.env['VEILLE_AI_MIN_PRIORITY'] ?? '45', 10);
 
 export interface RunResult {
   sourceId: string;
@@ -197,7 +196,7 @@ export class ScannerService {
           publishedAt: item.publishedAt,
           watchListIds: matches.map((m) => m.watchListId),
           domain,
-          category: classifyCategory(normText),
+          category: classifyCategory(normText, domain),
           countries,
           matchedTerms,
           relevance,
