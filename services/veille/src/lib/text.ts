@@ -174,8 +174,15 @@ const AFRICA_TERMS = ['africa', 'afrique', 'african', 'africain', 'africaine', '
   'igad', 'ecowas', 'cedeao', 'sadc', 'eac', 'comesa', 'eccas', 'ceeac', 'uma', 'sahel', 'horn of africa', 'corne de l afrique', 'afcfta', 'zlecaf'];
 
 /** True when an item names an AU Member State or Africa, a region or an African institution. */
+/** Disease names that say "African" without the story being about Africa (ASF in Europe, Asia or the Americas). */
+const AFRICAN_DISEASES = ['african swine fever', 'peste porcine africaine', 'peste suina africana', 'african horse sickness', 'peste equine africaine',
+  'peste equina africana', 'african trypanosomiasis'];
+
 export function concernsAfrica(normText: string, countries: string[]): boolean {
-  return countries.length > 0 || AFRICA_TERMS.some((t) => normText.includes(` ${t} `));
+  if (countries.length > 0) return true;
+  let text = normText;
+  for (const d of AFRICAN_DISEASES) text = text.split(` ${d} `).join('  ');
+  return AFRICA_TERMS.some((t) => text.includes(` ${t} `));
 }
 
 /* ── Category and severity ── */

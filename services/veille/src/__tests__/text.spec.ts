@@ -131,3 +131,11 @@ describe('category rules', () => {
     expect(classifyCategory(normalize('Somalia marks World Fisheries Day'))).toBe('other');
   });
 });
+
+describe('concernsAfrica and disease names', () => {
+  it('does not take African swine fever in the Americas for an African story', () => {
+    expect(concernsAfrica(normalize('Travelers: help stop the spread of African swine fever'), [])).toBe(false);
+    expect(concernsAfrica(normalize('African swine fever outbreak spreads across Africa'), [])).toBe(true);
+    expect(concernsAfrica(normalize('Peste porcine africaine au Nigeria'), ['NG'])).toBe(true);
+  });
+});
