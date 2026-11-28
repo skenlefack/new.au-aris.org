@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '@aris/auth-middleware';
 import {
-  classifyCategory, corroborationBonus, countryText, detectCountries, findClusterLead, normalize, titleKey, titleTokens, type ClusterEntry,
+  classifyCategory, concernsAfrica, corroborationBonus, countryText, detectCountries, findClusterLead, normalize, titleKey, titleTokens, type ClusterEntry,
 } from '../lib/text';
 
 export const SIGNAL_STATUSES = ['NEW', 'IN_REVIEW', 'TO_VERIFY', 'VALIDATED', 'REJECTED', 'INTEGRATED'] as const;
@@ -298,22 +298,32 @@ export class VeilleService {
    * Rebuild groups, detected countries and categories for untriaged signals (status NEW, no triage action), oldest first:
    * used after a change in the grouping or country rules. Reviewed signals keep their countries and group.
    */
-  async regroup(windowDays = 14) {
+  async regroup(user: AuthenticatedUser, windowDays = 14) {
     const rows: any[] = await this.db.watchSignal.findMany({
       orderBy: { collectedAt: 'asc' },
       select: {
         id: true, title: true, excerpt: true, titleKey: true, status: true, clusterId: true, priority: true, clusterSize: true,
-        countries: true, category: true, domain: true, collectedAt: true, source: { select: { countryCode: true } }, _count: { select: { actions: true } },
+        countries: true, category: true, domain: true, collectedAt: true, source: { select: { countryCode: true, type: true } }, _count: { select: { actions: true } },
       },
     });
     const untouched = (r: any) => r.status === 'NEW' && r._count.actions === 0;
     const pool: Array<ClusterEntry & { at: number }> = [];
     const leadOf = new Map<string, string | null>();
+    const countriesOf = new Map<string, string[]>();
+    // untriaged signals that no longer pass the Africa filter; GDELT is skipped, its outlet country is not stored
+    const offAfrica = new Set<string>();
     for (const r of rows) {
       const at = new Date(r.collectedAt).getTime();
       const tokens = titleTokens(r.title);
       let lead: string | null = r.clusterId;
       if (untouched(r)) {
+        const countries = [...new Set([...detectCountries(countryText(r.title, r.excerpt ?? '')), ...(r.source?.countryCode ? [r.source.countryCode] : [])])];
+        countriesOf.set(r.id, countries);
+        if (r.source?.type !== 'GDELT' && !concernsAfrica(normalize(`${r.title} ${r.excerpt ?? ''}`), countries)) {
+          offAfrica.add(r.id);
+          leadOf.set(r.id, null);
+          continue;
+        }
         const recent = pool.filter((e) => at - e.at <= windowDays * 86_400_000);
         lead = findClusterLead(recent, titleKey(r.title), tokens);
       }
@@ -327,6 +337,19 @@ export class VeilleService {
     let recountried = 0;
     let recategorized = 0;
     for (const r of rows) {
+      if (offAfrica.has(r.id)) {
+        const note = 'Automatically rejected on regroup: the item names neither Africa nor a Member State';
+        await this.prisma.$transaction([
+          this.db.watchSignal.update({
+            where: { id: r.id },
+            data: { status: 'REJECTED', clusterId: null, clusterSize: 1, reviewedBy: user.userId, reviewedAt: new Date(), reviewNote: note },
+          }),
+          this.db.watchTriageAction.create({
+            data: { signalId: r.id, actorId: user.userId, actorRole: user.role, action: 'auto-reject', fromStatus: 'NEW', toStatus: 'REJECTED', note },
+          }),
+        ]);
+        continue;
+      }
       const data: Record<string, unknown> = {};
       const lead = leadOf.get(r.id) ?? null;
       const size = lead ? 1 : sizes.get(r.id) ?? 1;
@@ -336,14 +359,14 @@ export class VeilleService {
         data.priority = Math.max(0, Math.min(100, r.priority - corroborationBonus(r.clusterSize) + corroborationBonus(size)));
       }
       if (untouched(r)) {
-        const countries = [...new Set([...detectCountries(countryText(r.title, r.excerpt ?? '')), ...(r.source?.countryCode ? [r.source.countryCode] : [])])];
+        const countries = countriesOf.get(r.id)!;
         if (countries.join() !== r.countries.join()) { data.countries = countries; recountried++; }
         const category = classifyCategory(normalize(`${r.title} ${r.excerpt ?? ''}`), r.domain);
         if (category !== r.category) { data.category = category; recategorized++; }
       }
       if (Object.keys(data).length) await this.db.watchSignal.update({ where: { id: r.id }, data });
     }
-    return { data: { scanned: rows.length, regrouped, recountried, recategorized, groups: sizes.size } };
+    return { data: { scanned: rows.length, regrouped, recountried, recategorized, rejectedOffAfrica: offAfrica.size, groups: sizes.size } };
   }
 
   /** Integrate a validated signal into a collecte campaign or the published watch dataset. */

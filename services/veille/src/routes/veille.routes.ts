@@ -38,8 +38,8 @@ export async function registerVeilleRoutes(app: FastifyInstance): Promise<void> 
     const q = req.query as Record<string, string>;
     return app.veilleService.listSignals({ ...q, page: q.page ? Number(q.page) : undefined, limit: q.limit ? Number(q.limit) : undefined }, user(req));
   });
-  // rebuild groups, countries and categories of untriaged signals after a rule change
-  app.post(`${BASE}/signals/regroup`, manage, async () => app.veilleService.regroup());
+  // rebuild groups, countries and categories of untriaged signals after a rule change; rejects those outside Africa
+  app.post(`${BASE}/signals/regroup`, manage, async (req) => app.veilleService.regroup(user(req)));
   app.get<{ Params: { id: string } }>(`${BASE}/signals/:id`, triage, async (req) => app.veilleService.getSignal(req.params.id, user(req)));
   app.patch<{ Params: { id: string } }>(`${BASE}/signals/:id`, triage, async (req) => app.veilleService.reviewSignal(req.params.id, req.body ?? {}, user(req)));
   app.post<{ Params: { id: string } }>(`${BASE}/signals/:id/detach`, triage, async (req) => app.veilleService.detachSignal(req.params.id, user(req)));
