@@ -6296,6 +6296,8 @@
     "frequency": "التكرار",
     "frequencyMinutes": "كل (دقائق)",
     "everyMinutes": "كل {n} دقيقة",
+    "validationRate": "{rate}٪ معتمدة من أصل {n} تمت مراجعتها",
+    "suggestedReliability": "المقترح: {grade}",
     "lastRun": "آخر فحص",
     "signals": "الإشارات",
     "noSources": "لا توجد مصادر مهيأة بعد.",

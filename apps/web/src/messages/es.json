@@ -6296,6 +6296,8 @@
     "frequency": "Frecuencia",
     "frequencyMinutes": "Cada (minutos)",
     "everyMinutes": "cada {n} min",
+    "validationRate": "{rate}% validados de {n} revisados",
+    "suggestedReliability": "Sugerido: {grade}",
     "lastRun": "Último escaneo",
     "signals": "Señales",
     "noSources": "Aún no hay fuentes configuradas.",

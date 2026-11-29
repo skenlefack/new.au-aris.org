@@ -6954,6 +6954,8 @@
     "frequency": "Fréquence",
     "frequencyMinutes": "Toutes les (minutes)",
     "everyMinutes": "toutes les {n} min",
+    "validationRate": "{rate} % validés sur {n} triés",
+    "suggestedReliability": "Suggéré : {grade}",
     "lastRun": "Dernier passage",
     "signals": "Signaux",
     "noSources": "Aucune source paramétrée pour l'instant.",

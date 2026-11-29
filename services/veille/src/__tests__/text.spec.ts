@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  classifyCategory, concernsAfrica, classifySeverity, corroborationBonus, countryText, detectCountries, findClusterLead, isNearDuplicate,
+  classifyCategory, concernsAfrica, suggestReliability, classifySeverity, corroborationBonus, countryText, detectCountries, findClusterLead, isNearDuplicate,
   matchWatchList, normalize, priorityScore, titleKey, titleTokens, urlHash,
 } from '../lib/text';
 
@@ -137,5 +137,20 @@ describe('concernsAfrica and disease names', () => {
     expect(concernsAfrica(normalize('Travelers: help stop the spread of African swine fever'), [])).toBe(false);
     expect(concernsAfrica(normalize('African swine fever outbreak spreads across Africa'), [])).toBe(true);
     expect(concernsAfrica(normalize('Peste porcine africaine au Nigeria'), ['NG'])).toBe(true);
+  });
+});
+
+describe('suggestReliability', () => {
+  it('waits for enough triaged signals', () => {
+    expect(suggestReliability('C', 5, 2)).toBeNull();
+  });
+  it('moves a grade up or down with the validation rate', () => {
+    expect(suggestReliability('C', 9, 1)).toBe('B');
+    expect(suggestReliability('C', 2, 10)).toBe('D');
+    expect(suggestReliability('C', 5, 5)).toBe('C');
+  });
+  it('stays within A–F', () => {
+    expect(suggestReliability('A', 10, 0)).toBe('A');
+    expect(suggestReliability('F', 0, 10)).toBe('F');
   });
 });

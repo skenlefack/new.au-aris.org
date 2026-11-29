@@ -241,6 +241,24 @@ export function relevanceScore(matchedTerms: string[], normTitle: string, watchL
   return Math.min(100, 35 + matchedTerms.length * 12 + inTitle * 15 + (watchListCount - 1) * 8);
 }
 
+const RELIABILITY_GRADES = ['A', 'B', 'C', 'D', 'E', 'F'];
+/** Triaged signals a source needs before its record says anything about its reliability. */
+export const MIN_TRIAGED_FOR_RELIABILITY = 10;
+
+/**
+ * Reliability grade suggested by a source's triage record: one grade up when at least 75 % of its
+ * triaged signals were validated, one grade down under 25 %. Null when too few signals were triaged.
+ */
+export function suggestReliability(current: string, validated: number, rejected: number): string | null {
+  const triaged = validated + rejected;
+  if (triaged < MIN_TRIAGED_FOR_RELIABILITY) return null;
+  const i = Math.max(0, RELIABILITY_GRADES.indexOf(current));
+  const rate = validated / triaged;
+  if (rate >= 0.75) return RELIABILITY_GRADES[Math.max(0, i - 1)];
+  if (rate < 0.25) return RELIABILITY_GRADES[Math.min(RELIABILITY_GRADES.length - 1, i + 1)];
+  return current;
+}
+
 /** Triage priority 0–100: relevance × severity × source reliability × freshness. */
 export function priorityScore(relevance: number, severity: number, reliability: string, publishedAt: Date | null, now = new Date()): number {
   const ageDays = publishedAt ? Math.max(0, (now.getTime() - publishedAt.getTime()) / 86_400_000) : 1;

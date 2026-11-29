@@ -6295,6 +6295,8 @@
     "frequency": "Marudio",
     "frequencyMinutes": "Kila (dakika)",
     "everyMinutes": "kila dakika {n}",
+    "validationRate": "{rate}% zimethibitishwa kati ya {n} zilizopitiwa",
+    "suggestedReliability": "Inapendekezwa: {grade}",
     "lastRun": "Uchanganuzi wa mwisho",
     "signals": "Ishara",
     "noSources": "Bado hakuna chanzo kilichowekwa.",

@@ -2,7 +2,7 @@
 
 // Veille — information watch: triage queue of classified signals, sources and watchlists.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Radar, Rss, ListFilter, AlertTriangle, Search, ExternalLink, Play, Plus, Trash2, Pencil, X, Download,
   CheckCircle2, Sparkles, Loader2, Layers, Unlink,
@@ -106,6 +106,11 @@ function SignalsTab({ t }: { t: T }) {
   const [filters, setFilters] = useState<SignalFilters>({ status: 'NEW', page: 1, limit: 25 });
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
+  // alert notifications link to /veille?signal=<id>
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('signal');
+    if (id) setSelected(id);
+  }, []);
   const { data, isLoading, isError } = useWatchSignals(filters);
   const signals = data?.data ?? [];
   const total = data?.meta.total ?? 0;
@@ -407,13 +412,28 @@ function SourcesTab({ t, canManage }: { t: T; canManage: boolean }) {
               <tr key={src.id} className={src.isActive ? '' : 'opacity-50'}>
                 <td className="p-3"><p className="font-medium">{src.name}</p><p className="max-w-xs truncate text-xs text-muted-foreground">{src.url}</p></td>
                 <td className="p-3">{src.type}{src.countryCode ? ` · ${src.countryCode}` : ''}</td>
-                <td className="p-3">{src.reliability}</td>
+                <td className="p-3">
+                  {src.reliability}
+                  {src.suggestedReliability && src.suggestedReliability !== src.reliability && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400">{t('suggestedReliability', { grade: src.suggestedReliability })}</p>
+                  )}
+                </td>
                 <td className="p-3">{t('everyMinutes', { n: src.intervalMinutes })}</td>
                 <td className="p-3">
                   {src.lastRunAt ? formatDate(src.lastRunAt, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}
                   {src.lastStatus === 'error' && <p className="max-w-[14rem] truncate text-xs text-red-600" title={src.lastError ?? ''}>{src.lastError}</p>}
                 </td>
-                <td className="p-3">{src.signalCount ?? 0}</td>
+                <td className="p-3">
+                  {src.signalCount ?? 0}
+                  {(src.validatedCount ?? 0) + (src.rejectedCount ?? 0) > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      {t('validationRate', {
+                        rate: Math.round((100 * (src.validatedCount ?? 0)) / ((src.validatedCount ?? 0) + (src.rejectedCount ?? 0))),
+                        n: (src.validatedCount ?? 0) + (src.rejectedCount ?? 0),
+                      })}
+                    </p>
+                  )}
+                </td>
                 <td className="p-3">
                   {canManage && (
                     <div className="flex justify-end gap-1">

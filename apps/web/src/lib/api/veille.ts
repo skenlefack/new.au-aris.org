@@ -35,6 +35,10 @@ export interface WatchSource {
   lastError: string | null;
   lastItemCount: number;
   signalCount?: number;
+  validatedCount?: number;
+  rejectedCount?: number;
+  /** grade suggested by the triage record; null until enough signals were triaged */
+  suggestedReliability?: string | null;
 }
 
 export interface WatchList {

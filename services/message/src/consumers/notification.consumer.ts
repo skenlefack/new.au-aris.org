@@ -20,6 +20,7 @@ import {
   TOPIC_AU_KNOWLEDGE_CATEGORY_REJECTED,
   TOPIC_SYS_SUPPORT_TICKET_CREATED,
   TOPIC_SYS_SUPPORT_TICKET_UPDATED,
+  TOPIC_AU_VEILLE_SIGNAL_CREATED,
 } from '@aris/shared-types';
 import type { PrismaClient } from '@prisma/client';
 import type { NotificationService } from '../services/notification.service';
@@ -29,6 +30,11 @@ import type { MessageChannel } from '../services/channel.interface';
 
 const GROUP_ID = 'message-service-notifications';
 const DEFAULT_LOCALE = 'en';
+
+/** Veille signals at or above this priority (or with severity 3) raise an in-app alert. */
+const VEILLE_ALERT_PRIORITY = Number(process.env['VEILLE_ALERT_PRIORITY'] ?? 60);
+/** Roles that triage veille signals: continental users see every signal, REC and national users their countries. */
+const VEILLE_TRIAGE_ROLES = ['SUPER_ADMIN', 'CONTINENTAL_ADMIN', 'REC_ADMIN', 'NATIONAL_ADMIN', 'DATA_STEWARD'];
 
 /**
  * RBAC mapping: which roles should be notified at each workflow level.
@@ -72,6 +78,7 @@ export class NotificationConsumer {
       this.subscribeKnowledgeCategoryRejected(),
       this.subscribeSupportTicketCreated(),
       this.subscribeSupportTicketUpdated(),
+      this.subscribeVeilleSignalCreated(),
     ]);
     console.log('All notification consumers subscribed');
   }
@@ -426,6 +433,54 @@ export class NotificationConsumer {
   //   - APPROVED  → notify the author (publication.authorId)
   //   - REJECTED  → notify the author with reviewer comment
   //   - PUBLISHED → notify the author so they know it's live
+
+  /** Alert the watch team about a high-priority veille signal (the lead of a story; grouped articles are not published). */
+  private async subscribeVeilleSignalCreated(): Promise<void> {
+    await this.kafkaConsumer.subscribe(
+      { topic: TOPIC_AU_VEILLE_SIGNAL_CREATED, groupId: GROUP_ID },
+      async (payload) => {
+        const data = payload as any;
+        if (data.severity !== 3 && !(Number(data.priority) >= VEILLE_ALERT_PRIORITY)) return;
+        if (!this.prisma) {
+          console.warn('[NotificationConsumer] No prisma client — cannot resolve veille recipients');
+          return;
+        }
+        try {
+          const countries: string[] = (data.countries ?? []).map((c: string) => String(c).toUpperCase());
+          const db = this.prisma as any;
+          // Member State tenants of the countries named, and the RECs above them
+          const memberStates = countries.length
+            ? await db.tenant.findMany({ where: { level: 'MEMBER_STATE', countryCode: { in: countries } }, select: { id: true, parentId: true } })
+            : [];
+          const tenantIds = [...new Set(memberStates.flatMap((t: any) => [t.id, t.parentId].filter(Boolean)))];
+          const recipients = await db.user.findMany({
+            where: {
+              isActive: true,
+              role: { in: VEILLE_TRIAGE_ROLES },
+              OR: [{ tenant: { level: 'CONTINENTAL' } }, ...(tenantIds.length ? [{ tenantId: { in: tenantIds } }] : [])],
+            },
+            select: { id: true, tenantId: true },
+          });
+          const portalUrl = `${process.env['DASHBOARD_URL'] ?? 'https://au-aris.org'}/veille?signal=${data.id}`;
+          const where = countries.length ? ` (${countries.join(', ')})` : '';
+          const body = `New ${data.severity === 3 ? 'alert' : 'high-priority'} watch signal${where}, priority ${data.priority}, domain ${data.domain}:
+
+${data.title}
+
+Source: ${data.url}
+Triage: ${portalUrl}`;
+          for (const r of recipients) {
+            await this.notificationService.send(
+              { userId: r.id, channel: NotificationChannel.IN_APP, subject: `Watch signal${where}: ${String(data.title ?? '').slice(0, 120)}`, body },
+              r.tenantId,
+            );
+          }
+        } catch (err) {
+          console.error('[NotificationConsumer] Failed to notify the watch team:', err);
+        }
+      },
+    );
+  }
 
   private extractTitle(data: any): string {
     const t = data?.title ?? {};

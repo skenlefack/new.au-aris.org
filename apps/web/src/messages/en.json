@@ -7224,6 +7224,8 @@
     "frequency": "Frequency",
     "frequencyMinutes": "Every (minutes)",
     "everyMinutes": "every {n} min",
+    "validationRate": "{rate}% validated of {n} triaged",
+    "suggestedReliability": "Suggested: {grade}",
     "lastRun": "Last scan",
     "signals": "Signals",
     "noSources": "No source configured yet.",

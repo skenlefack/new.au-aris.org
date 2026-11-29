@@ -1,7 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '@aris/auth-middleware';
 import {
-  classifyCategory, concernsAfrica, corroborationBonus, countryText, detectCountries, findClusterLead, normalize, titleKey, titleTokens, type ClusterEntry,
+  classifyCategory, concernsAfrica, corroborationBonus, countryText, detectCountries, findClusterLead, normalize, suggestReliability, titleKey,
+  titleTokens, type ClusterEntry,
 } from '../lib/text';
 
 export const SIGNAL_STATUSES = ['NEW', 'IN_REVIEW', 'TO_VERIFY', 'VALIDATED', 'REJECTED', 'INTEGRATED'] as const;
@@ -65,9 +66,25 @@ export class VeilleService {
 
   listSources() {
     return this.db.watchSource.findMany({ orderBy: [{ isActive: 'desc' }, { name: 'asc' }] }).then(async (rows: any[]) => {
-      const counts = await this.db.watchSignal.groupBy({ by: ['sourceId'], _count: { _all: true } });
-      const byId = new Map(counts.map((c: any) => [c.sourceId, c._count._all]));
-      return { data: rows.map((r) => ({ ...r, signalCount: byId.get(r.id) ?? 0 })) };
+      // triage record per source: validated (incl. integrated) vs rejected signals
+      const counts = await this.db.watchSignal.groupBy({ by: ['sourceId', 'status'], _count: { _all: true } });
+      const tally = new Map<string, { total: number; validated: number; rejected: number }>();
+      for (const c of counts as any[]) {
+        const t = tally.get(c.sourceId) ?? { total: 0, validated: 0, rejected: 0 };
+        t.total += c._count._all;
+        if (c.status === 'VALIDATED' || c.status === 'INTEGRATED') t.validated += c._count._all;
+        if (c.status === 'REJECTED') t.rejected += c._count._all;
+        tally.set(c.sourceId, t);
+      }
+      return {
+        data: rows.map((r) => {
+          const t = tally.get(r.id) ?? { total: 0, validated: 0, rejected: 0 };
+          return {
+            ...r, signalCount: t.total, validatedCount: t.validated, rejectedCount: t.rejected,
+            suggestedReliability: suggestReliability(r.reliability, t.validated, t.rejected),
+          };
+        }),
+      };
     });
   }
 
