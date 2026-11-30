@@ -4,11 +4,11 @@
 // Lists and forms take the full content area (forms open as a page with a back button);
 // details open in a right-hand offcanvas. No modal dialogs.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Radar, Rss, ListFilter, AlertTriangle, Search, ExternalLink, Play, Plus, Trash2, Pencil, X, Download,
   CheckCircle2, Sparkles, Loader2, Layers, Unlink, ArrowLeft, Inbox, Siren, CalendarDays, ShieldCheck, Activity,
-  ChevronRight, Globe2, Clock, Save, Bug, PawPrint,
+  ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, Globe2, Clock, Save, Bug, PawPrint,
 } from 'lucide-react';
 import {
   useVeilleStats, useWatchSignals, useWatchSignal, useWatchSources, useWatchLists, useReviewSignal, useIntegrateSignal,
@@ -166,6 +166,7 @@ function SignalsTab({ t }: { t: T }) {
   const pages = Math.max(1, Math.ceil(total / (filters.limit ?? 25)));
   const set = (patch: Partial<SignalFilters>) => setFilters((f) => ({ ...f, ...patch, page: patch.page ?? 1 }));
   const close = useCallback(() => setSelected(null), []);
+  const listTop = useRef<HTMLDivElement>(null);
   const refs = useVeilleReferentials().data?.data;
   const locale = useLocaleStore((st) => st.locale);
 
@@ -204,7 +205,7 @@ function SignalsTab({ t }: { t: T }) {
         </select>
       </div>
 
-      <div className={`${card} overflow-hidden`}>
+      <div ref={listTop} className={`${card} scroll-mt-4 overflow-hidden`}>
         {isLoading && <ListSkeleton />}
         {isError && <p className="p-6 text-sm text-red-600">{t('loadError')}</p>}
         {!isLoading && !isError && signals.length === 0 && <EmptyState icon={Inbox} text={t('noSignals')} />}
@@ -251,16 +252,16 @@ function SignalsTab({ t }: { t: T }) {
       </div>
 
       {total > 0 && (
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">{t('totalSignals', { total })}</span>
-          {pages > 1 && (
-            <div className="flex items-center gap-2">
-              <button className={btnGhost} disabled={(filters.page ?? 1) <= 1} onClick={() => set({ page: (filters.page ?? 1) - 1 })}>{t('previous')}</button>
-              <span className="tabular-nums">{filters.page} / {pages}</span>
-              <button className={btnGhost} disabled={(filters.page ?? 1) >= pages} onClick={() => set({ page: (filters.page ?? 1) + 1 })}>{t('next')}</button>
-            </div>
-          )}
-        </div>
+        <Pagination
+          t={t}
+          page={Math.min(filters.page ?? 1, pages)}
+          pages={pages}
+          total={total}
+          limit={filters.limit ?? 25}
+          busy={isFetching}
+          onPage={(page) => { set({ page }); listTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+          onLimit={(limit) => set({ limit })}
+        />
       )}
 
       <Offcanvas open={!!selected} title={t('signalDetail')} onClose={close} t={t}>
@@ -873,6 +874,84 @@ function CodePicker({ t, icon: Icon, label, options, locale, value, chip, disabl
           </select>
         )}
       </div>
+    </div>
+  );
+}
+
+const PAGE_SIZES = [10, 25, 50, 100];
+
+/** Page numbers to show: always the first and last, the current one and its neighbours, '…' for the gaps. */
+function pageWindow(page: number, pages: number): Array<number | '…'> {
+  const keep = new Set([1, pages, page - 1, page, page + 1].filter((n) => n >= 1 && n <= pages));
+  // no lone '…' standing for a single page
+  if (keep.has(3) || page <= 3) keep.add(2);
+  if (keep.has(pages - 2) || page >= pages - 2) keep.add(pages - 1);
+  const sorted = [...keep].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const out: Array<number | '…'> = [];
+  sorted.forEach((n, i) => {
+    if (i > 0 && n - sorted[i - 1] > 1) out.push('…');
+    out.push(n);
+  });
+  return out;
+}
+
+function Pagination({ t, page, pages, total, limit, busy, onPage, onLimit }: {
+  t: T; page: number; pages: number; total: number; limit: number; busy: boolean;
+  onPage: (page: number) => void; onLimit: (limit: number) => void;
+}) {
+  const from = (page - 1) * limit + 1;
+  const to = Math.min(total, page * limit);
+  const nav = 'inline-flex h-9 min-w-9 items-center justify-center rounded-lg px-2 text-sm font-medium transition disabled:pointer-events-none disabled:opacity-40';
+  const idle = `${nav} text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700`;
+  return (
+    <div className={`${card} flex flex-col gap-3 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between`}>
+      <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
+        <span>
+          {t('rangeOf', { from, to, total })}
+          {busy && <Loader2 className="ml-2 inline h-3.5 w-3.5 animate-spin" />}
+        </span>
+        <label className="flex items-center gap-2">
+          <span className="hidden sm:inline">{t('perPage')}</span>
+          <select
+            className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-foreground focus:border-[#0B4D2C] focus:outline-none focus:ring-2 focus:ring-[#0B4D2C]/20 dark:border-gray-600 dark:bg-gray-800"
+            value={limit}
+            onChange={(e) => onLimit(Number(e.target.value))}
+            aria-label={t('perPage')}
+          >
+            {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+      </div>
+      {pages > 1 && (
+        <nav className="flex items-center justify-center gap-1" aria-label={t('pagination')}>
+          <button className={`${idle} hidden sm:inline-flex`} disabled={page <= 1} onClick={() => onPage(1)} title={t('firstPage')} aria-label={t('firstPage')}>
+            <ChevronsLeft className="h-4 w-4" />
+          </button>
+          <button className={idle} disabled={page <= 1} onClick={() => onPage(page - 1)} title={t('previous')} aria-label={t('previous')}>
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          {pageWindow(page, pages).map((n, i) =>
+            n === '…' ? (
+              <span key={`gap-${i}`} className="px-1 text-muted-foreground">…</span>
+            ) : (
+              <button
+                key={n}
+                onClick={() => n !== page && onPage(n)}
+                aria-current={n === page ? 'page' : undefined}
+                className={n === page ? `${nav} bg-[#0B4D2C] text-white shadow-sm` : `${idle} tabular-nums`}
+              >
+                {n}
+              </button>
+            ),
+          )}
+          <button className={idle} disabled={page >= pages} onClick={() => onPage(page + 1)} title={t('next')} aria-label={t('next')}>
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          <button className={`${idle} hidden sm:inline-flex`} disabled={page >= pages} onClick={() => onPage(pages)} title={t('lastPage')} aria-label={t('lastPage')}>
+            <ChevronsRight className="h-4 w-4" />
+          </button>
+        </nav>
+      )}
     </div>
   );
 }
