@@ -171,36 +171,37 @@ function SignalsTab({ t }: { t: T }) {
 
   return (
     <div className="space-y-4 animate-fade-in">
-      <div className={`${card} flex flex-wrap items-center gap-2 p-3`}>
-        <form className="relative min-w-[14rem] flex-1" onSubmit={(e) => { e.preventDefault(); set({ search }); }}>
+      {/* one row on wide screens: search, then the six filters sharing the rest */}
+      <div className={`${card} grid grid-cols-2 items-center gap-2 p-3 md:grid-cols-4 xl:grid-cols-[minmax(12rem,2fr)_repeat(6,minmax(0,1fr))]`}>
+        <form className="relative col-span-2 md:col-span-4 xl:col-span-1" onSubmit={(e) => { e.preventDefault(); set({ search }); }}>
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-          <input className={`${input} pl-9`} placeholder={t('searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className={`${input} pl-9 pr-9`} placeholder={t('searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} />
+          {isFetching && !isLoading && <Loader2 className="absolute right-3 top-2.5 h-4 w-4 animate-spin text-muted-foreground" />}
         </form>
-        <select className={`${input} w-auto`} value={filters.status ?? ''} onChange={(e) => set({ status: e.target.value })}>
+        <select className={`${input} min-w-0 truncate`} title={t('allStatuses')} value={filters.status ?? ''} onChange={(e) => set({ status: e.target.value })}>
           <option value="">{t('allStatuses')}</option>
           {SIGNAL_STATUSES.map((s) => <option key={s} value={s}>{t(`status.${s}`)}</option>)}
         </select>
-        <select className={`${input} w-auto`} value={filters.domain ?? ''} onChange={(e) => set({ domain: e.target.value })}>
+        <select className={`${input} min-w-0 truncate`} title={t('allDomains')} value={filters.domain ?? ''} onChange={(e) => set({ domain: e.target.value })}>
           <option value="">{t('allDomains')}</option>
           {DATA_DOMAINS.map((d) => <option key={d} value={d}>{t(`domain.${d}`)}</option>)}
         </select>
-        <select className={`${input} w-auto`} value={filters.category ?? ''} onChange={(e) => set({ category: e.target.value })}>
+        <select className={`${input} min-w-0 truncate`} title={t('allCategories')} value={filters.category ?? ''} onChange={(e) => set({ category: e.target.value })}>
           <option value="">{t('allCategories')}</option>
           {SIGNAL_CATEGORIES.map((c) => <option key={c} value={c}>{t(`category.${c}`)}</option>)}
         </select>
-        <select className={`${input} w-auto`} value={filters.severity ?? ''} onChange={(e) => set({ severity: e.target.value })}>
+        <select className={`${input} min-w-0 truncate`} title={t('allSeverities')} value={filters.severity ?? ''} onChange={(e) => set({ severity: e.target.value })}>
           <option value="">{t('allSeverities')}</option>
           {[3, 2, 1].map((s) => <option key={s} value={s}>{t(`severity.${s}`)}</option>)}
         </select>
-        <select className={`${input} w-auto max-w-[12rem]`} value={filters.disease ?? ''} onChange={(e) => set({ disease: e.target.value })}>
+        <select className={`${input} min-w-0 truncate`} title={t('allDiseases')} value={filters.disease ?? ''} onChange={(e) => set({ disease: e.target.value })}>
           <option value="">{t('allDiseases')}</option>
           {refs?.diseases.map((d) => <option key={d.code} value={d.code}>{refLabel(refs.diseases, d.code, locale)}</option>)}
         </select>
-        <select className={`${input} w-auto max-w-[12rem]`} value={filters.species ?? ''} onChange={(e) => set({ species: e.target.value })}>
+        <select className={`${input} min-w-0 truncate`} title={t('allSpecies')} value={filters.species ?? ''} onChange={(e) => set({ species: e.target.value })}>
           <option value="">{t('allSpecies')}</option>
           {refs?.species.map((d) => <option key={d.code} value={d.code}>{refLabel(refs.species, d.code, locale)}</option>)}
         </select>
-        {isFetching && !isLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
       </div>
 
       <div className={`${card} overflow-hidden`}>
