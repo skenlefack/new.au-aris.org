@@ -86,28 +86,28 @@ export default function VeillePage() {
 
   return (
     <div className="space-y-6 p-4 md:p-6">
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0B4D2C] via-[#0f5f37] to-[#1d7a4a] p-6 text-white shadow-md">
-        <div className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
-        <div className="pointer-events-none absolute -bottom-20 right-32 h-40 w-40 rounded-full bg-emerald-300/20 blur-2xl" />
+      <div className="relative overflow-hidden rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 via-white to-lime-50/60 p-6 shadow-sm dark:border-emerald-900/50 dark:from-emerald-950/40 dark:via-gray-900 dark:to-gray-900">
+        <div className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-emerald-200/30 blur-3xl dark:bg-emerald-500/10" />
+        <div className="pointer-events-none absolute -bottom-20 right-32 h-40 w-40 rounded-full bg-lime-200/30 blur-3xl dark:bg-lime-500/5" />
         <div className="relative flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-4">
-            <div className="relative rounded-2xl bg-white/15 p-3 ring-1 ring-white/25">
+            <div className="relative rounded-2xl bg-[#0B4D2C]/10 p-3 text-[#0B4D2C] ring-1 ring-[#0B4D2C]/15 dark:bg-emerald-400/10 dark:text-emerald-300 dark:ring-emerald-400/20">
               <Radar className="h-7 w-7" />
-              <span className="absolute right-1.5 top-1.5 h-2 w-2 animate-ping rounded-full bg-emerald-300" />
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 animate-ping rounded-full bg-emerald-500" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
-              <p className="max-w-2xl text-sm text-white/80">{t('subtitle')}</p>
+              <h1 className="text-2xl font-bold tracking-tight text-[#0B4D2C] dark:text-emerald-200">{t('title')}</h1>
+              <p className="max-w-2xl text-sm text-gray-600 dark:text-gray-400">{t('subtitle')}</p>
             </div>
           </div>
           <button
-            className={`${btn} bg-white/15 text-white ring-1 ring-white/30 hover:bg-white/25`}
+            className={btnPrimary}
             onClick={() => { setDownloadError(''); downloadVeilleDataset().catch((e) => setDownloadError(errMsg(e))); }}
           >
             <Download className="h-4 w-4" /> {t('downloadDataset')}
           </button>
         </div>
-        {downloadError && <p className="relative mt-3 rounded-lg bg-red-500/20 px-3 py-2 text-sm">{downloadError}</p>}
+        {downloadError && <p className="relative mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300">{downloadError}</p>}
       </div>
 
       {!formOpen && (
