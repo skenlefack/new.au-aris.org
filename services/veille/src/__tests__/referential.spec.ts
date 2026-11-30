@@ -14,6 +14,7 @@ const diseases = buildLexicon(
 const species = buildLexicon(
   [
     { code: 'PIG', names: { en: 'Pig', fr: 'Porc' } },
+    { code: 'CHICKEN', names: { en: 'Chicken', fr: 'Poulet' } },
     { code: 'CATTLE', names: { en: 'Cattle', fr: 'Bovin' } },
     { code: 'BUFFALO', names: { en: 'Buffalo', fr: 'Buffle' } },
     { code: 'AFRICAN_BUFFALO', names: { en: 'African Buffalo', fr: "Buffle d'Afrique" } },
@@ -48,6 +49,11 @@ describe('matchLexicon', () => {
   it('prefers the longest phrase', () => {
     expect(matchLexicon(species, normalize('An African buffalo herd near Kruger'), 'en')).toEqual(['AFRICAN_BUFFALO']);
     expect(matchLexicon(species, normalize('A buffalo and cattle'), 'en')).toEqual(['BUFFALO', 'CATTLE']);
+  });
+
+  it('links poultry to the continental CHICKEN code', () => {
+    expect(matchLexicon(species, normalize("South Africa's poultry industry"), 'en')).toEqual(['CHICKEN']);
+    expect(matchLexicon(species, normalize('menace la chaîne d’approvisionnement en volaille'), 'fr')).toEqual(['CHICKEN']);
   });
 
   it('ignores aliases of codes missing from the referential', () => {

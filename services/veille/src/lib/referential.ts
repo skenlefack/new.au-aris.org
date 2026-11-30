@@ -36,10 +36,9 @@ export const SPECIES_ALIASES: Record<string, string[]> = {
   GOAT: ['goats', 'chevre', 'chevres', 'caprins', 'cabra', 'cabras', 'caprinos'],
   SHEEP: ['mouton', 'moutons', 'brebis', 'ovins', 'ovelha', 'ovelhas', 'ovinos', 'oveja', 'ovejas'],
   PIG: ['pigs', 'swine', 'hog', 'hogs', 'porcs', 'cochon', 'cochons', 'porcins', 'suinos', 'porcos', 'cerdo', 'cerdos'],
-  CHICKEN: ['chickens', 'hens', 'poulets', 'poules', 'galinhas', 'pollos', 'gallinas'],
-  POULTRY: ['poultry', 'volaille', 'volailles', 'aves de capoeira', 'aves de corral'],
-  CAMEL: ['camels', 'chameau', 'chameaux', 'camelos', 'camellos'],
-  DROMEDARY: ['dromedaries', 'dromadaires'],
+  // the continental referential has no generic poultry or camel code: CHICKEN and DROMEDARY stand for them
+  CHICKEN: ['chickens', 'hens', 'poulets', 'poules', 'galinhas', 'pollos', 'gallinas', 'poultry', 'volaille', 'volailles', 'aves de capoeira', 'aves de corral'],
+  DROMEDARY: ['dromedaries', 'dromadaires', 'camel', 'camels', 'chameau', 'chameaux', 'camelo', 'camelos', 'camello', 'camellos'],
   HORSE: ['horses', 'chevaux', 'cavalos', 'caballos'],
   DONKEY: ['donkeys', 'anes', 'burros'],
   DOG: ['dogs', 'chiens', 'caes', 'perros'],
