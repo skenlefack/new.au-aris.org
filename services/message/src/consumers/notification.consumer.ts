@@ -34,7 +34,7 @@ const DEFAULT_LOCALE = 'en';
 /** Veille signals at or above this priority (or with severity 3) raise an in-app alert. */
 const VEILLE_ALERT_PRIORITY = Number(process.env['VEILLE_ALERT_PRIORITY'] ?? 60);
 /** Roles that triage veille signals: continental users see every signal, REC and national users their countries. */
-const VEILLE_TRIAGE_ROLES = ['SUPER_ADMIN', 'CONTINENTAL_ADMIN', 'REC_ADMIN', 'NATIONAL_ADMIN', 'DATA_STEWARD'];
+const VEILLE_TRIAGE_ROLES = ['SUPER_ADMIN', 'CONTINENTAL_ADMIN', 'VEILLE_MANAGER', 'VEILLE_ANALYST', 'REC_ADMIN', 'NATIONAL_ADMIN', 'DATA_STEWARD'];
 
 /**
  * RBAC mapping: which roles should be notified at each workflow level.

@@ -35,6 +35,8 @@ const ROLE_IDS = {
   REGIONAL_LABORATORY:         '20000000-0000-4000-a000-000000000021',
   CONTINENTAL_LABORATORY:      '20000000-0000-4000-a000-000000000022',
   DECISION_MAKER:              '20000000-0000-4000-a000-000000000023',
+  VEILLE_MANAGER:              '20000000-0000-4000-a000-000000000024',
+  VEILLE_ANALYST:              '20000000-0000-4000-a000-000000000025',
 } as const;
 
 // ── System Roles Definition ────────────────────────────────────────────────
@@ -543,6 +545,50 @@ const SYSTEM_ROLES: RoleSeed[] = [
     icon: 'FlaskConical',
     sortOrder: 22,
   },
+  {
+    id: ROLE_IDS.VEILLE_MANAGER,
+    code: 'VEILLE_MANAGER',
+    name: {
+      en: 'Watch Manager',
+      fr: 'Gestionnaire de veille',
+      pt: 'Gestor de vigilância',
+      es: 'Gestor de vigilancia',
+      ar: 'مدير الرصد',
+    },
+    description: {
+      en: 'Runs the information watch: configures sources and watchlists, triages and integrates signals',
+      fr: 'Pilote la veille : configure les sources et les listes de veille, trie et intègre les signaux',
+      pt: 'Gere a vigilância: configura fontes e listas de vigilância, faz a triagem e integra os sinais',
+      es: 'Dirige la vigilancia: configura fuentes y listas de vigilancia, revisa e integra las señales',
+      ar: 'يدير الرصد الإعلامي: يضبط المصادر وقوائم الرصد ويفرز الإشارات ويدمجها',
+    },
+    level: 'continental',
+    color: '#65a30d',
+    icon: 'Radar',
+    sortOrder: 23,
+  },
+  {
+    id: ROLE_IDS.VEILLE_ANALYST,
+    code: 'VEILLE_ANALYST',
+    name: {
+      en: 'Watch Analyst',
+      fr: 'Analyste de veille',
+      pt: 'Analista de vigilância',
+      es: 'Analista de vigilancia',
+      ar: 'محلل الرصد',
+    },
+    description: {
+      en: 'Triages information watch signals (validate, reject, verify) within the scope of their tenant',
+      fr: 'Trie les signaux de veille (valider, rejeter, faire vérifier) dans le périmètre de son entité',
+      pt: 'Faz a triagem dos sinais de vigilância (validar, rejeitar, verificar) no âmbito da sua entidade',
+      es: 'Revisa las señales de vigilancia (validar, rechazar, verificar) en el ámbito de su entidad',
+      ar: 'يفرز إشارات الرصد (اعتماد، رفض، تحقق) ضمن نطاق جهته',
+    },
+    level: 'continental',
+    color: '#84cc16',
+    icon: 'ScanSearch',
+    sortOrder: 24,
+  },
 ];
 
 // ── Permission Definitions ─────────────────────────────────────────────────
@@ -824,6 +870,18 @@ const KNOWLEDGE_MANAGER_PERMS = [
   'settings:audit:view',
 ];
 
+// VEILLE_MANAGER / VEILLE_ANALYST: the veille service checks the role itself; these give the
+// home page, the profile and read-only context.
+const VEILLE_ANALYST_PERMS = [
+  'dashboard:home:view',
+  'settings:profile:view', 'settings:profile:edit',
+];
+const VEILLE_MANAGER_PERMS = [
+  ...VEILLE_ANALYST_PERMS,
+  'analytics:trends:view',
+  'reports:generate:view', 'reports:history:view',
+];
+
 // DECISION_MAKER: read-only on validated domain data, dashboards, slideshows,
 // analytics, historical data, reports, BI tools. No collecte, workflow,
 // settings (except profile), interop, quality, or master-data write access.
@@ -927,6 +985,8 @@ const ROLE_PERMISSION_MAP: Record<string, string[]> = {
   REGIONAL_LABORATORY: REGIONAL_LABORATORY_PERMS,
   CONTINENTAL_LABORATORY: CONTINENTAL_LABORATORY_PERMS,
   DECISION_MAKER: DECISION_MAKER_PERMS,
+  VEILLE_MANAGER: VEILLE_MANAGER_PERMS,
+  VEILLE_ANALYST: VEILLE_ANALYST_PERMS,
 };
 
 // ── Function Category → Role Mapping ───────────────────────────────────────

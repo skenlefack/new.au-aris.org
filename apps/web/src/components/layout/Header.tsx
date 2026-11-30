@@ -56,6 +56,8 @@ const ROLE_TRANSLATION_KEYS: Record<UserRole, string> = {
   CONTINENTAL_LABORATORY: 'roleContinentalLaboratory',
   PAID_ADMIN: 'rolePaidAdmin',
   DECISION_MAKER: 'roleDecisionMaker',
+  VEILLE_MANAGER: 'roleVeilleManager',
+  VEILLE_ANALYST: 'roleVeilleAnalyst',
 };
 
 const ROLE_COLORS: Record<UserRole, string> = {
@@ -73,6 +75,8 @@ const ROLE_COLORS: Record<UserRole, string> = {
   CONTINENTAL_LABORATORY: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
   PAID_ADMIN: 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400',
   DECISION_MAKER: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-400',
+  VEILLE_MANAGER: 'bg-lime-100 text-lime-800 dark:bg-lime-900/30 dark:text-lime-400',
+  VEILLE_ANALYST: 'bg-lime-50 text-lime-700 dark:bg-lime-900/20 dark:text-lime-400',
 };
 
 /* ------------------------------------------------------------------ */

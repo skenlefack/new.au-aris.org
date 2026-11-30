@@ -18,7 +18,7 @@ export const ROLES = [
   'SUPER_ADMIN', 'CONTINENTAL_ADMIN', 'REC_ADMIN', 'NATIONAL_ADMIN',
   'DATA_STEWARD', 'WAHIS_FOCAL_POINT', 'ANALYST', 'FIELD_AGENT',
   'KNOWLEDGE_MANAGER', 'NATIONAL_LABORATORY', 'REGIONAL_LABORATORY',
-  'CONTINENTAL_LABORATORY', 'PAID_ADMIN', 'DECISION_MAKER',
+  'CONTINENTAL_LABORATORY', 'PAID_ADMIN', 'DECISION_MAKER', 'VEILLE_MANAGER', 'VEILLE_ANALYST',
 ];
 
 export const ROLE_I18N_KEYS: Record<string, string> = {
@@ -36,6 +36,8 @@ export const ROLE_I18N_KEYS: Record<string, string> = {
   CONTINENTAL_LABORATORY: 'continentalLab',
   PAID_ADMIN: 'paidAdmin',
   DECISION_MAKER: 'decisionMaker',
+  VEILLE_MANAGER: 'veilleManager',
+  VEILLE_ANALYST: 'veilleAnalyst',
 };
 
 export const LEVEL_CONFIG: Record<string, { i18nKey: string; color: string; bg: string; border: string; darkBg: string }> = {

@@ -5,9 +5,9 @@ import type { AuthenticatedUser } from '@aris/auth-middleware';
 import { toCsv } from '../services/veille.service';
 
 /** Configure sources and watchlists (continental watch team). */
-const MANAGE_ROLES = [UserRole.SUPER_ADMIN, UserRole.CONTINENTAL_ADMIN];
+const MANAGE_ROLES = [UserRole.SUPER_ADMIN, UserRole.CONTINENTAL_ADMIN, UserRole.VEILLE_MANAGER];
 /** Triage signals; REC and national users only see their countries. */
-const TRIAGE_ROLES = [...MANAGE_ROLES, UserRole.REC_ADMIN, UserRole.NATIONAL_ADMIN, UserRole.DATA_STEWARD];
+const TRIAGE_ROLES = [...MANAGE_ROLES, UserRole.VEILLE_ANALYST, UserRole.REC_ADMIN, UserRole.NATIONAL_ADMIN, UserRole.DATA_STEWARD];
 /** Read the published watch dataset. */
 const DATASET_ROLES = [...TRIAGE_ROLES, UserRole.ANALYST, UserRole.DECISION_MAKER, UserRole.WAHIS_FOCAL_POINT, UserRole.PAID_ADMIN];
 

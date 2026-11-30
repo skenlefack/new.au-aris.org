@@ -17,7 +17,9 @@ export type UserRole =
   | 'REGIONAL_LABORATORY'
   | 'CONTINENTAL_LABORATORY'
   | 'PAID_ADMIN'
-  | 'DECISION_MAKER';
+  | 'DECISION_MAKER'
+  | 'VEILLE_MANAGER'
+  | 'VEILLE_ANALYST';
 
 export interface AuthUser {
   id: string;

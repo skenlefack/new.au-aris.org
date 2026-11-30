@@ -13,5 +13,7 @@ export enum UserRole {
   CONTINENTAL_LABORATORY = 'CONTINENTAL_LABORATORY',
   PAID_ADMIN = 'PAID_ADMIN',
   DECISION_MAKER = 'DECISION_MAKER',
+  VEILLE_MANAGER = 'VEILLE_MANAGER', // configures the information watch (sources, watchlists) and triages
+  VEILLE_ANALYST = 'VEILLE_ANALYST', // triages information watch signals
   INTEROP_MANAGER = 'INTEROP_MANAGER',
 }

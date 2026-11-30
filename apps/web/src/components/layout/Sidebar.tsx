@@ -275,6 +275,9 @@ const ROLE_STATIC_ACCESS: Record<UserRole, Set<string>> = {
     '/bi-tools/superset', '/bi-tools/metabase',
     '/support',
   ]),
+  // information watch team: the veille page, plus the usual read-only context
+  VEILLE_MANAGER: new Set(['/home', '/my-dashboards', '/veille', '/analytics', '/reports', '/support']),
+  VEILLE_ANALYST: new Set(['/home', '/my-dashboards', '/veille', '/support']),
   DECISION_MAKER: new Set([
     '/home', '/my-dashboards', '/analytics', '/historical', '/reports', '/slideshows',
     '/bi-tools/superset', '/bi-tools/metabase',
