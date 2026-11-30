@@ -67,6 +67,9 @@ export interface WatchSignal {
   category: string;
   countries: string[];
   matchedTerms: string[];
+  /** animal_health ref codes named in the item */
+  diseaseCodes: string[];
+  speciesCodes: string[];
   relevance: number;
   severity: number;
   priority: number;
@@ -96,9 +99,16 @@ export interface SignalFilters {
   category?: string;
   severity?: string;
   country?: string;
+  disease?: string;
+  species?: string;
   search?: string;
   page?: number;
   limit?: number;
+}
+
+export interface RefOption {
+  code: string;
+  name: Record<string, string>;
 }
 
 export interface VeilleStats {
@@ -139,6 +149,15 @@ export function useWatchSignal(id: string | null) {
   });
 }
 
+/** Diseases and species of the animal_health referential signals are linked to (changes rarely). */
+export function useVeilleReferentials() {
+  return useQuery({
+    queryKey: [KEY, 'referentials'],
+    queryFn: () => apiClient.get<{ data: { diseases: RefOption[]; species: RefOption[] } }>('/veille/referentials'),
+    staleTime: 30 * 60_000,
+  });
+}
+
 export function useWatchSources() {
   return useQuery({ queryKey: [KEY, 'sources'], queryFn: () => apiClient.get<{ data: WatchSource[] }>('/veille/sources') });
 }
@@ -155,7 +174,7 @@ function useInvalidate() {
 export function useReviewSignal() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; status?: SignalStatus; note?: string; category?: string; severity?: number; confidence?: string; domain?: string; countries?: string[] }) =>
+    mutationFn: ({ id, ...body }: { id: string; status?: SignalStatus; note?: string; category?: string; severity?: number; confidence?: string; domain?: string; countries?: string[]; diseaseCodes?: string[]; speciesCodes?: string[] }) =>
       apiClient.patch<{ data: WatchSignal }>(`/veille/signals/${id}`, body),
     onSuccess: invalidate,
   });

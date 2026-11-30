@@ -50,6 +50,9 @@ export async function registerVeilleRoutes(app: FastifyInstance): Promise<void> 
     return app.veilleService.getSignal(req.params.id, user(req));
   });
 
+  /* Master Data codes signals can be linked to */
+  app.get(`${BASE}/referentials`, triage, async () => ({ data: await app.referential.options() }));
+
   /* Statistics and published dataset */
   app.get(`${BASE}/stats`, triage, async (req) => app.veilleService.stats(user(req)));
   app.get(`${BASE}/dataset`, { preHandler: [auth, tenant, rolesHook(...DATASET_ROLES)] }, async (req, reply) => {

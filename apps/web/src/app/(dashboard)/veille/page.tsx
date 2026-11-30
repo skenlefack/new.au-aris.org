@@ -8,17 +8,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Radar, Rss, ListFilter, AlertTriangle, Search, ExternalLink, Play, Plus, Trash2, Pencil, X, Download,
   CheckCircle2, Sparkles, Loader2, Layers, Unlink, ArrowLeft, Inbox, Siren, CalendarDays, ShieldCheck, Activity,
-  ChevronRight, Globe2, Clock, Save,
+  ChevronRight, Globe2, Clock, Save, Bug, PawPrint,
 } from 'lucide-react';
 import {
   useVeilleStats, useWatchSignals, useWatchSignal, useWatchSources, useWatchLists, useReviewSignal, useIntegrateSignal,
-  useDetachSignal, useSaveSource, useDeleteSource, useRunSource, useSaveWatchList, useDeleteWatchList, downloadVeilleDataset,
+  useDetachSignal, useVeilleReferentials, useSaveSource, useDeleteSource, useRunSource, useSaveWatchList, useDeleteWatchList, downloadVeilleDataset,
   SIGNAL_STATUSES, SIGNAL_CATEGORIES, RELIABILITY_LEVELS, CONFIDENCE_LEVELS, NEXT_STATUSES,
-  type SignalFilters, type SignalStatus, type WatchList, type WatchSource,
+  type RefOption, type SignalFilters, type SignalStatus, type WatchList, type WatchSource,
 } from '@/lib/api/veille';
 import { DATA_DOMAINS, DATA_CLASSIFICATIONS } from '@/lib/api/data-sharing';
 import { useCollectionCampaigns } from '@/lib/api/workflow-hooks';
 import { useAuthStore } from '@/lib/stores/auth-store';
+import { useLocaleStore } from '@/lib/stores/locale-store';
 import { useTranslations, useFormattedDate } from '@/lib/i18n/translations';
 
 type Tab = 'signals' | 'sources' | 'watchlists';
@@ -52,6 +53,12 @@ const enter = (i: number) => ({ className: 'opacity-0 animate-fade-in-up', style
 
 const splitTerms = (s: string) => s.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** Name of a referential code in the user's language, the code itself when unknown. */
+const refLabel = (options: RefOption[] | undefined, code: string, locale: string) => {
+  const o = options?.find((x) => x.code === code);
+  return (o && (o.name[locale] || o.name.en || o.name.fr)) || code;
+};
+
 const campaignLabel = (c: any) => (typeof c.name === 'object' ? c.name.fr ?? c.name.en : c.name) ?? c.code;
 
 export default function VeillePage() {
@@ -159,6 +166,8 @@ function SignalsTab({ t }: { t: T }) {
   const pages = Math.max(1, Math.ceil(total / (filters.limit ?? 25)));
   const set = (patch: Partial<SignalFilters>) => setFilters((f) => ({ ...f, ...patch, page: patch.page ?? 1 }));
   const close = useCallback(() => setSelected(null), []);
+  const refs = useVeilleReferentials().data?.data;
+  const locale = useLocaleStore((st) => st.locale);
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -182,6 +191,14 @@ function SignalsTab({ t }: { t: T }) {
         <select className={`${input} w-auto`} value={filters.severity ?? ''} onChange={(e) => set({ severity: e.target.value })}>
           <option value="">{t('allSeverities')}</option>
           {[3, 2, 1].map((s) => <option key={s} value={s}>{t(`severity.${s}`)}</option>)}
+        </select>
+        <select className={`${input} w-auto max-w-[12rem]`} value={filters.disease ?? ''} onChange={(e) => set({ disease: e.target.value })}>
+          <option value="">{t('allDiseases')}</option>
+          {refs?.diseases.map((d) => <option key={d.code} value={d.code}>{refLabel(refs.diseases, d.code, locale)}</option>)}
+        </select>
+        <select className={`${input} w-auto max-w-[12rem]`} value={filters.species ?? ''} onChange={(e) => set({ species: e.target.value })}>
+          <option value="">{t('allSpecies')}</option>
+          {refs?.species.map((d) => <option key={d.code} value={d.code}>{refLabel(refs.species, d.code, locale)}</option>)}
         </select>
         {isFetching && !isLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
       </div>
@@ -216,6 +233,12 @@ function SignalsTab({ t }: { t: T }) {
                     <Badge className={SEVERITY_STYLE[s.severity]}>{t(`severity.${s.severity}`)}</Badge>
                     <Badge className="bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">{t(`category.${s.category}`)}</Badge>
                     <Badge className="bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">{t(`domain.${s.domain}`)}</Badge>
+                    {(s.diseaseCodes ?? []).map((c) => (
+                      <Badge key={`d-${c}`} className="inline-flex items-center gap-1 bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"><Bug className="h-3 w-3" /> {refLabel(refs?.diseases, c, locale)}</Badge>
+                    ))}
+                    {(s.speciesCodes ?? []).slice(0, 3).map((c) => (
+                      <Badge key={`s-${c}`} className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"><PawPrint className="h-3 w-3" /> {refLabel(refs?.species, c, locale)}</Badge>
+                    ))}
                     {(s.aiSummary || s.aiClassification) && <Badge className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"><Sparkles className="h-3 w-3" /> {t('aiBadge')}</Badge>}
                   </span>
                 </span>
@@ -258,6 +281,8 @@ function SignalDetail({ id, t }: { id: string; t: T }) {
   const [campaignId, setCampaignId] = useState('');
   const [classification, setClassification] = useState('RESTRICTED');
   const [error, setError] = useState('');
+  const refs = useVeilleReferentials().data?.data;
+  const locale = useLocaleStore((st) => st.locale);
   const s = data?.data;
 
   if (isLoading || !s) return <ListSkeleton rows={4} />;
@@ -299,6 +324,8 @@ function SignalDetail({ id, t }: { id: string; t: T }) {
         <dt className="text-muted-foreground">{t('countries')}</dt><dd>{s.countries.join(', ') || t('continental')}</dd>
         <dt className="text-muted-foreground">{t('reliability')}</dt><dd>{s.reliability} · {t(`reliabilityLevel.${s.reliability}`)}</dd>
         <dt className="text-muted-foreground">{t('keywords')}</dt><dd>{s.matchedTerms.join(', ') || '—'}</dd>
+        <dt className="text-muted-foreground">{t('diseases')}</dt><dd>{(s.diseaseCodes ?? []).map((c) => refLabel(refs?.diseases, c, locale)).join(', ') || '—'}</dd>
+        <dt className="text-muted-foreground">{t('species')}</dt><dd>{(s.speciesCodes ?? []).map((c) => refLabel(refs?.species, c, locale)).join(', ') || '—'}</dd>
       </dl>
 
       {summary && (
@@ -327,6 +354,16 @@ function SignalDetail({ id, t }: { id: string; t: T }) {
             </select>
           </label>
         </div>
+        <CodePicker
+          t={t} icon={Bug} label={t('diseases')} options={refs?.diseases} locale={locale} value={s.diseaseCodes ?? []} disabled={locked || review.isPending}
+          chip="bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"
+          onChange={(codes) => run(() => review.mutateAsync({ id, diseaseCodes: codes }))}
+        />
+        <CodePicker
+          t={t} icon={PawPrint} label={t('species')} options={refs?.species} locale={locale} value={s.speciesCodes ?? []} disabled={locked || review.isPending}
+          chip="bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+          onChange={(codes) => run(() => review.mutateAsync({ id, speciesCodes: codes }))}
+        />
       </Section>
 
       {!locked && (
@@ -802,6 +839,42 @@ function WatchListFormPage({ t, initial, campaigns, campaignName, onDone }: {
 }
 
 /* ───────────── UI helpers ───────────── */
+
+/** Master Data codes as removable chips, plus a list to add one. */
+function CodePicker({ t, icon: Icon, label, options, locale, value, chip, disabled, onChange }: {
+  t: T; icon: React.ComponentType<{ className?: string }>; label: string; options?: RefOption[]; locale: string;
+  value: string[]; chip: string; disabled: boolean; onChange: (codes: string[]) => void;
+}) {
+  const free = (options ?? []).filter((o) => !value.includes(o.code));
+  return (
+    <div className="space-y-1.5">
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Icon className="h-3.5 w-3.5" /> {label}</p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {value.length === 0 && <span className="text-xs italic text-muted-foreground">{t('noCode')}</span>}
+        {value.map((c) => (
+          <span key={c} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium animate-fade-in ${chip}`}>
+            {refLabel(options, c, locale)}
+            {!disabled && (
+              <button type="button" aria-label={t('removeCode')} className="rounded-full p-0.5 transition hover:bg-black/10" onClick={() => onChange(value.filter((x) => x !== c))}>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </span>
+        ))}
+        {!disabled && free.length > 0 && (
+          <select
+            className="rounded-full border border-dashed border-gray-300 bg-transparent px-2.5 py-0.5 text-xs text-muted-foreground transition hover:border-[#0B4D2C] focus:outline-none dark:border-gray-600"
+            value=""
+            onChange={(e) => e.target.value && onChange([...value, e.target.value])}
+          >
+            <option value="">+ {t('addCode')}</option>
+            {free.map((o) => <option key={o.code} value={o.code}>{refLabel(options, o.code, locale)}</option>)}
+          </select>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function Badge({ className, children }: { className: string; children: React.ReactNode }) {
   return <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${className}`}>{children}</span>;

@@ -4,6 +4,8 @@ import {
   classifyCategory, concernsAfrica, corroborationBonus, countryText, detectCountries, findClusterLead, normalize, suggestReliability, titleKey,
   titleTokens, type ClusterEntry,
 } from '../lib/text';
+import { codeList } from '../lib/referential';
+import type { ReferentialService } from './referential.service';
 
 export const SIGNAL_STATUSES = ['NEW', 'IN_REVIEW', 'TO_VERIFY', 'VALIDATED', 'REJECTED', 'INTEGRATED'] as const;
 export type SignalStatus = (typeof SIGNAL_STATUSES)[number];
@@ -38,13 +40,18 @@ export interface SignalQuery {
   country?: string;
   severity?: string;
   sourceId?: string;
+  disease?: string;
+  species?: string;
   search?: string;
   page?: number;
   limit?: number;
 }
 
 export class VeilleService {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly referential: ReferentialService,
+  ) {}
 
   private get db(): any {
     return this.prisma as any;
@@ -195,6 +202,8 @@ export class VeilleService {
     if (q.sourceId) where.sourceId = q.sourceId;
     if (q.severity && ['1', '2', '3'].includes(q.severity)) where.severity = Number(q.severity);
     if (q.country) and.push({ countries: { has: q.country.toUpperCase() } });
+    if (q.disease) and.push({ diseaseCodes: { has: q.disease.toUpperCase() } });
+    if (q.species) and.push({ speciesCodes: { has: q.species.toUpperCase() } });
     if (q.search?.trim()) {
       and.push({ OR: [{ title: { contains: q.search.trim(), mode: 'insensitive' } }, { excerpt: { contains: q.search.trim(), mode: 'insensitive' } }] });
     }
@@ -270,6 +279,11 @@ export class VeilleService {
       data.confidence = body.confidence;
     }
     if (body.countries !== undefined) data.countries = isoList(body.countries);
+    if (body.diseaseCodes !== undefined || body.speciesCodes !== undefined) {
+      const known = await this.referential.knownCodes();
+      if (body.diseaseCodes !== undefined) data.diseaseCodes = codeList(body.diseaseCodes, known.diseases);
+      if (body.speciesCodes !== undefined) data.speciesCodes = codeList(body.speciesCodes, known.species);
+    }
     if (Object.keys(data).length === 0 && !body.note) return { data: signal };
 
     data.reviewedBy = user.userId;
@@ -320,7 +334,7 @@ export class VeilleService {
       orderBy: { collectedAt: 'asc' },
       select: {
         id: true, title: true, excerpt: true, titleKey: true, status: true, clusterId: true, priority: true, clusterSize: true,
-        countries: true, category: true, domain: true, collectedAt: true, source: { select: { countryCode: true, type: true } }, _count: { select: { actions: true } },
+        countries: true, category: true, domain: true, collectedAt: true, language: true, diseaseCodes: true, speciesCodes: true, source: { select: { countryCode: true, type: true } }, _count: { select: { actions: true } },
       },
     });
     const untouched = (r: any) => r.status === 'NEW' && r._count.actions === 0;
@@ -353,6 +367,7 @@ export class VeilleService {
     let regrouped = 0;
     let recountried = 0;
     let recategorized = 0;
+    let linked = 0;
     for (const r of rows) {
       if (offAfrica.has(r.id)) {
         const note = 'Automatically rejected on regroup: the item names neither Africa nor a Member State';
@@ -381,9 +396,17 @@ export class VeilleService {
         const category = classifyCategory(normalize(`${r.title} ${r.excerpt ?? ''}`), r.domain);
         if (category !== r.category) { data.category = category; recategorized++; }
       }
+      // Master Data codes: recomputed for untriaged signals; reviewed ones are only filled when still empty
+      if (untouched(r) || (r.diseaseCodes.length === 0 && r.speciesCodes.length === 0)) {
+        const codes = await this.referential.link(normalize(`${r.title} ${r.excerpt ?? ''}`), r.language);
+        if (codes.diseaseCodes.join() !== r.diseaseCodes.join() || codes.speciesCodes.join() !== r.speciesCodes.join()) {
+          Object.assign(data, codes);
+          linked++;
+        }
+      }
       if (Object.keys(data).length) await this.db.watchSignal.update({ where: { id: r.id }, data });
     }
-    return { data: { scanned: rows.length, regrouped, recountried, recategorized, rejectedOffAfrica: offAfrica.size, groups: sizes.size } };
+    return { data: { scanned: rows.length, regrouped, recountried, recategorized, linked, rejectedOffAfrica: offAfrica.size, groups: sizes.size } };
   }
 
   /** Integrate a validated signal into a collecte campaign or the published watch dataset. */
@@ -438,6 +461,7 @@ export class VeilleService {
     });
     return rows.map((r: any) => ({
       id: r.id, publishedAt: r.publishedAt, domain: r.domain, category: r.category, countries: r.countries,
+      diseases: r.diseaseCodes, species: r.speciesCodes,
       severity: r.severity, confidence: r.confidence, reliability: r.reliability, title: r.title, summary: r.aiSummary,
       url: r.url, source: r.source?.name, sourceCount: r.clusterSize, dataClassification: r.dataClassification, validatedAt: r.reviewedAt,
     }));

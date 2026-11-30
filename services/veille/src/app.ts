@@ -7,6 +7,7 @@ import prismaPlugin from './plugins/prisma';
 import { VeilleService } from './services/veille.service';
 import { ScannerService } from './services/scanner.service';
 import { AiEnrichmentService } from './services/ai.service';
+import { ReferentialService } from './services/referential.service';
 import { registerVeilleRoutes } from './routes/veille.routes';
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -49,10 +50,12 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.decorate('authHookFn', authHook({ publicKey }));
 
   const ai = new AiEnrichmentService(app.prisma, app.log);
-  const scanner = new ScannerService(app.prisma, kafkaProducer, ai, app.log);
+  const referential = new ReferentialService(app.prisma);
+  const scanner = new ScannerService(app.prisma, kafkaProducer, ai, referential, app.log);
   app.decorate('ai', ai);
   app.decorate('scanner', scanner);
-  app.decorate('veilleService', new VeilleService(app.prisma));
+  app.decorate('referential', referential);
+  app.decorate('veilleService', new VeilleService(app.prisma, referential));
 
   app.get('/health', async () => ({ status: 'ok', service: 'veille', ai: ai.isEnabled, timestamp: new Date().toISOString() }));
 

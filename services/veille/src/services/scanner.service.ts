@@ -10,6 +10,7 @@ import {
   type WatchListRule,
 } from '../lib/text';
 import { AI_MIN_PRIORITY, type AiEnrichmentService } from './ai.service';
+import type { ReferentialService } from './referential.service';
 
 const SERVICE_NAME = 'veille-service';
 const DUPLICATE_WINDOW_DAYS = 14;
@@ -41,6 +42,7 @@ export class ScannerService {
     private readonly prisma: PrismaClient,
     private readonly kafka: StandaloneKafkaProducer,
     private readonly ai: AiEnrichmentService,
+    private readonly referential: ReferentialService,
     private readonly log: FastifyBaseLogger,
   ) {}
 
@@ -182,6 +184,8 @@ export class ScannerService {
       const severity = classifySeverity(normText);
       const relevance = relevanceScore(matchedTerms, normTitle, matches.length);
       const priority = priorityScore(relevance, severity, source.reliability, item.publishedAt);
+      const language = item.language ?? source.language ?? null;
+      const codes = await this.referential.link(normText, language);
       const campaignIds = [...new Set(matches.map((m) => (rules.find((r) => r.id === m.watchListId) as any)?.campaignId).filter(Boolean))];
 
       const signal = await this.db.watchSignal.create({
@@ -192,13 +196,15 @@ export class ScannerService {
           url: item.url,
           title: item.title.slice(0, 2000),
           excerpt: item.excerpt || null,
-          language: item.language ?? source.language ?? null,
+          language,
           publishedAt: item.publishedAt,
           watchListIds: matches.map((m) => m.watchListId),
           domain,
           category: classifyCategory(normText, domain),
           countries,
           matchedTerms,
+          diseaseCodes: codes.diseaseCodes,
+          speciesCodes: codes.speciesCodes,
           relevance,
           severity,
           priority,
@@ -250,6 +256,7 @@ export class ScannerService {
     const send = this.kafka.send(TOPIC_AU_VEILLE_SIGNAL_CREATED, signal.id, {
       id: signal.id, domain: signal.domain, category: signal.category, countries: signal.countries,
       severity: signal.severity, priority: signal.priority, url: signal.url, title: signal.title,
+      diseaseCodes: signal.diseaseCodes, speciesCodes: signal.speciesCodes,
     }, {
       correlationId: randomUUID(), sourceService: SERVICE_NAME, tenantId: '00000000-0000-4000-a000-000000000001',
       schemaVersion: '1', timestamp: new Date().toISOString(),

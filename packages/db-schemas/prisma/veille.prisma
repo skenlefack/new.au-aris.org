@@ -81,6 +81,8 @@ model WatchSignal {
   category           String            @db.VarChar(40) // outbreak, trade, market, policy, climate, wildlife, production, other
   countries          String[]          @default([])
   matchedTerms       String[]          @default([]) @map("matched_terms")
+  diseaseCodes       String[]          @default([]) @map("disease_codes") // animal_health.ref_diseases codes named in the item
+  speciesCodes       String[]          @default([]) @map("species_codes") // animal_health.ref_species codes named in the item
   relevance          Int               @default(0) // 0–100
   severity           Int               @default(1) // 1 (info) … 3 (alert)
   priority           Int               @default(0) // 0–100, sort key of the triage queue
@@ -109,6 +111,8 @@ model WatchSignal {
   @@index([titleKey], map: "idx_watch_signal_title_key")
   @@index([collectedAt], map: "idx_watch_signal_collected")
   @@index([clusterId], map: "idx_watch_signal_cluster")
+  @@index([diseaseCodes], type: Gin, map: "idx_watch_signal_diseases")
+  @@index([speciesCodes], type: Gin, map: "idx_watch_signal_species")
   @@map("watch_signals")
   @@schema("veille")
 }
