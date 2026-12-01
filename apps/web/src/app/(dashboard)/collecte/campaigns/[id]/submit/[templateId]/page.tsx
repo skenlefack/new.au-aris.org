@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, CheckCircle2, AlertCircle, Eye } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, AlertCircle, Eye, Radar } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslations } from '@/lib/i18n/translations';
 import { useLocaleStore } from '@/lib/stores/locale-store';
@@ -20,6 +20,9 @@ import { FormRenderer } from '@/components/form-builder/renderer/FormRenderer';
 import { TableSkeleton } from '@/components/ui/Skeleton';
 import { DuplicateDialog, duplicateConflictOf, newClientKey, type DuplicateConflict } from '@/components/collecte/DuplicateDialog';
 import type { FormSchema } from '@/components/form-builder/utils/form-schema';
+import { useWatchSignal, useIntegrateSignal } from '@/lib/api/veille';
+import { useRefDataForSelect, type RefDataType } from '@/lib/api/ref-data-hooks';
+import { buildPrefill } from '@/lib/veille-prefill';
 
 // Hardcoded seed IDs used in campaign creation → real template name mapping
 const SEED_TEMPLATE_NAMES: Record<string, string> = {
@@ -84,6 +87,16 @@ export default function CampaignSubmitPage() {
   const [sent, setSent] = useState(false);
   const [duplicate, setDuplicate] = useState<{ conflict: DuplicateConflict; data: Record<string, unknown> } | null>(null);
 
+  // Opened from a watch signal (?fromSignal=<id>): pre-fill what the signal tells, the agent checks the rest
+  const fromSignal = searchParams.get('fromSignal');
+  const signalQuery = useWatchSignal(fromSignal);
+  const integrateSignal = useIntegrateSignal();
+  const diseasesRef = useRefDataForSelect('diseases' as RefDataType, undefined, !!fromSignal);
+  const speciesRef = useRefDataForSelect('species' as RefDataType, undefined, !!fromSignal);
+  const countriesRef = useRefDataForSelect('countries' as RefDataType, undefined, !!fromSignal);
+  const signal = signalQuery.data?.data;
+  const refsSettled = [diseasesRef, speciesRef, countriesRef].every((q) => !q.isLoading);
+
   const rawCampaign = (campaignRes as any)?.data as any | undefined;
   const campaign = rawCampaign ? {
     name: (() => {
@@ -116,6 +129,19 @@ export default function CampaignSubmitPage() {
   const templateName = resolveTemplateName(resolvedTemplate?.name ?? seedName ?? templateId.slice(0, 8) + '...', locale);
   const schema = extractSchema(resolvedTemplate);
 
+  const prefill = useMemo(() => {
+    if (!fromSignal || !schema || !signal || !refsSettled) return null;
+    const lists: Record<string, Array<{ id: string; code: string }>> = {
+      diseases: (diseasesRef.data as any)?.data ?? [],
+      species: (speciesRef.data as any)?.data ?? [],
+      countries: (countriesRef.data as any)?.data ?? [],
+    };
+    return buildPrefill(schema, signal, (type, code) => lists[type]?.find((o) => o.code === code)?.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromSignal, !!schema, signal, refsSettled]);
+  // the form reads its initial values once: wait for the pre-fill when the page comes from a signal
+  const prefillPending = !!fromSignal && !!schema && !signalQuery.isError && !prefill;
+
   // Show loading until we either resolved a template or both fetches settled
   const templateResolved = !!resolvedTemplate || (!directFetching && !allFetching);
   const isLoading = campaignLoading || !templateResolved;
@@ -133,8 +159,12 @@ export default function CampaignSubmitPage() {
       setSent(true);
       setDuplicate(null);
       setBanner({ type: 'success', message: t('submissionCreated') });
+      if (fromSignal && signal?.status === 'VALIDATED') {
+        // the fiche is saved: the signal is integrated into this campaign (a failure here does not undo the fiche)
+        await integrateSignal.mutateAsync({ id: fromSignal, target: 'campaign', campaignId, note: `Fiche ${templateName}` }).catch(() => undefined);
+      }
       setTimeout(() => {
-        router.push(`/collecte/campaigns/${campaignId}`);
+        router.push(fromSignal ? `/veille?signal=${fromSignal}` : `/collecte/campaigns/${campaignId}`);
       }, 1200);
     } catch (err: any) {
       const conflict = duplicateConflictOf(err);
@@ -287,9 +317,25 @@ export default function CampaignSubmitPage() {
         </div>
       )}
 
+      {fromSignal && signal && (
+        <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white px-4 py-3 text-sm dark:border-emerald-800 dark:from-emerald-900/20 dark:to-transparent">
+          <Radar className="mt-0.5 h-4 w-4 shrink-0 text-[#0B4D2C] dark:text-emerald-300" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-[#0B4D2C] dark:text-emerald-200">{t('prefilledFromSignal')}</p>
+            <p className="truncate text-gray-600 dark:text-gray-400">{signal.title}</p>
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{t('prefilledCheck').replace('{count}', String(prefill?.filled.length ?? 0))}</p>
+          </div>
+          <a href={signal.url} target="_blank" rel="noopener noreferrer" className="shrink-0 text-xs font-medium text-[#8B041D] hover:underline dark:text-red-300">{t('prefilledSource')}</a>
+        </div>
+      )}
+
       {/* Form */}
-      {schema ? (
+      {prefillPending ? (
+        <TableSkeleton rows={6} cols={2} />
+      ) : schema ? (
         <FormRenderer
+          key={prefill ? 'prefilled' : 'blank'}
+          initialValues={prefill?.values}
           schema={schema}
           formName={templateName}
           preview={previewMode}

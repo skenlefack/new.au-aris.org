@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Radar, Rss, ListFilter, AlertTriangle, Search, ExternalLink, Play, Plus, Trash2, Pencil, X, Download,
   CheckCircle2, Sparkles, Loader2, Layers, Unlink, ArrowLeft, Inbox, Siren, CalendarDays, ShieldCheck, Activity,
-  ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, Globe2, Clock, Save, Bug, PawPrint,
+  ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, Globe2, Clock, Save, Bug, PawPrint, ClipboardEdit,
 } from 'lucide-react';
 import {
   useVeilleStats, useWatchSignals, useWatchSignal, useWatchSources, useWatchLists, useReviewSignal, useIntegrateSignal,
@@ -18,6 +18,9 @@ import {
 } from '@/lib/api/veille';
 import { DATA_DOMAINS, DATA_CLASSIFICATIONS } from '@/lib/api/data-sharing';
 import { useCollectionCampaigns } from '@/lib/api/workflow-hooks';
+import { useFormBuilderTemplatesByIds } from '@/lib/api/form-builder-hooks';
+import { resolveTemplateName } from '@/lib/utils/template-names';
+import Link from 'next/link';
 import { useAuthStore } from '@/lib/stores/auth-store';
 import { useLocaleStore } from '@/lib/stores/locale-store';
 import { useTranslations, useFormattedDate } from '@/lib/i18n/translations';
@@ -401,10 +404,13 @@ function SignalDetail({ id, t }: { id: string; t: T }) {
             ))}
           </div>
           {target === 'campaign' ? (
-            <select className={input} value={campaignId || s.campaignId || ''} onChange={(e) => setCampaignId(e.target.value)}>
-              <option value="">{t('chooseCampaign')}</option>
-              {campaigns.map((c: any) => <option key={c.id} value={c.id}>{campaignLabel(c)}</option>)}
-            </select>
+            <>
+              <select className={input} value={campaignId || s.campaignId || ''} onChange={(e) => setCampaignId(e.target.value)}>
+                <option value="">{t('chooseCampaign')}</option>
+                {campaigns.map((c: any) => <option key={c.id} value={c.id}>{campaignLabel(c)}</option>)}
+              </select>
+              <CampaignForms t={t} signalId={id} campaign={campaigns.find((c: any) => c.id === (campaignId || s.campaignId))} />
+            </>
           ) : (
             <select className={input} value={classification} onChange={(e) => setClassification(e.target.value)}>
               {DATA_CLASSIFICATIONS.map((c) => <option key={c} value={c}>{t(`classification.${c}`)}</option>)}
@@ -843,6 +849,39 @@ function WatchListFormPage({ t, initial, campaigns, campaignName, onDone }: {
 /* ───────────── UI helpers ───────────── */
 
 /** Master Data codes as removable chips, plus a list to add one. */
+/** Forms of the chosen campaign, opened pre-filled from the signal; the signal is integrated when the fiche is sent. */
+function CampaignForms({ t, signalId, campaign }: { t: T; signalId: string; campaign?: any }) {
+  const locale = useLocaleStore((st) => st.locale);
+  const ids: string[] = campaign
+    ? (Array.isArray(campaign.formTemplateIds) && campaign.formTemplateIds.length > 0
+      ? campaign.formTemplateIds
+      : [campaign.formTemplateId ?? campaign.templateId].filter(Boolean))
+    : [];
+  const templates = useFormBuilderTemplatesByIds(ids);
+  if (!campaign || ids.length === 0) return null;
+  return (
+    <div className="space-y-2 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 p-3 animate-fade-in dark:border-emerald-800 dark:bg-emerald-900/10">
+      <p className="text-xs text-muted-foreground">{t('prefillHint')}</p>
+      <div className="flex flex-col gap-1.5">
+        {ids.map((tplId, i) => {
+          const tpl = (templates[i]?.data as any)?.data;
+          return (
+            <Link
+              key={tplId}
+              href={`/collecte/campaigns/${campaign.id}/submit/${tplId}?fromSignal=${signalId}`}
+              className="group flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-medium text-[#0B4D2C] shadow-sm ring-1 ring-emerald-200 transition hover:bg-emerald-50 hover:shadow dark:bg-gray-800 dark:text-emerald-300 dark:ring-emerald-800"
+            >
+              <ClipboardEdit className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{tpl ? resolveTemplateName(tpl.name, locale) : t('openPrefilledForm')}</span>
+              <ChevronRight className="h-4 w-4 shrink-0 transition group-hover:translate-x-0.5" />
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function CodePicker({ t, icon: Icon, label, options, locale, value, chip, disabled, onChange }: {
   t: T; icon: React.ComponentType<{ className?: string }>; label: string; options?: RefOption[]; locale: string;
   value: string[]; chip: string; disabled: boolean; onChange: (codes: string[]) => void;
