@@ -112,6 +112,16 @@ function buildHeaders(token?: string | null): Record<string, string> {
   return headers;
 }
 
+// Fastify rejects an empty body sent with Content-Type: application/json (400),
+// so bodyless POST/PUT/PATCH calls must not declare a JSON content type.
+function jsonInit(method: string, body?: unknown): RequestInit {
+  if (body === undefined || body === null) {
+    const { 'Content-Type': _, ...headers } = buildHeaders();
+    return { method, headers };
+  }
+  return { method, headers: buildHeaders(), body: JSON.stringify(body) };
+}
+
 function updateStoredTokens(accessToken: string, refreshToken?: string): void {
   if (typeof window === 'undefined') return;
   // Go through Zustand so both in-memory state and localStorage (via persist) stay in sync.
@@ -251,11 +261,11 @@ function buildServiceClient(baseUrl: string) {
       return fetchWithRefresh<T>(url, { method: 'GET', headers: buildHeaders() });
     },
     post: async <T>(path: string, body?: unknown): Promise<T> =>
-      fetchWithRefresh<T>(`${baseUrl}${path}`, { method: 'POST', headers: buildHeaders(), body: body ? JSON.stringify(body) : undefined }),
+      fetchWithRefresh<T>(`${baseUrl}${path}`, jsonInit('POST', body)),
     put: async <T>(path: string, body?: unknown): Promise<T> =>
-      fetchWithRefresh<T>(`${baseUrl}${path}`, { method: 'PUT', headers: buildHeaders(), body: body ? JSON.stringify(body) : undefined }),
+      fetchWithRefresh<T>(`${baseUrl}${path}`, jsonInit('PUT', body)),
     patch: async <T>(path: string, body?: unknown): Promise<T> =>
-      fetchWithRefresh<T>(`${baseUrl}${path}`, { method: 'PATCH', headers: buildHeaders(), body: body ? JSON.stringify(body) : undefined }),
+      fetchWithRefresh<T>(`${baseUrl}${path}`, jsonInit('PATCH', body)),
     delete: async <T>(path: string): Promise<T> => {
       const { 'Content-Type': _, ...h } = buildHeaders();
       return fetchWithRefresh<T>(`${baseUrl}${path}`, { method: 'DELETE', headers: h });
@@ -295,27 +305,15 @@ export const apiClient = {
   },
 
   post: async <T>(path: string, body?: unknown): Promise<T> => {
-    return fetchWithRefresh<T>(`${API_BASE_URL}${path}`, {
-      method: 'POST',
-      headers: buildHeaders(),
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    return fetchWithRefresh<T>(`${API_BASE_URL}${path}`, jsonInit('POST', body));
   },
 
   put: async <T>(path: string, body?: unknown): Promise<T> => {
-    return fetchWithRefresh<T>(`${API_BASE_URL}${path}`, {
-      method: 'PUT',
-      headers: buildHeaders(),
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    return fetchWithRefresh<T>(`${API_BASE_URL}${path}`, jsonInit('PUT', body));
   },
 
   patch: async <T>(path: string, body?: unknown): Promise<T> => {
-    return fetchWithRefresh<T>(`${API_BASE_URL}${path}`, {
-      method: 'PATCH',
-      headers: buildHeaders(),
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    return fetchWithRefresh<T>(`${API_BASE_URL}${path}`, jsonInit('PATCH', body));
   },
 
   delete: async <T>(path: string): Promise<T> => {
