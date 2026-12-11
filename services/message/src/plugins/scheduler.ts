@@ -2,6 +2,7 @@ import fp from 'fastify-plugin';
 import cron from 'node-cron';
 import type { FastifyInstance } from 'fastify';
 import { DigestService } from '../services/digest.service';
+import { BacklogReminderService } from '../services/backlog-reminder.service';
 import { NotificationService } from '../services/notification.service';
 import { TemplateEngine } from '../services/template-engine';
 import { PreferencesService } from '../services/preferences.service';
@@ -45,8 +46,17 @@ export default fp(
       });
     });
 
+    // Validators with more than 25 fiches waiting: weekdays at 06:00 UTC (07:00 West Africa, 09:00 East Africa)
+    const backlogReminders = new BacklogReminderService(app.prisma, notificationService);
+    const backlogTask = cron.schedule('0 6 * * 1-5', () => {
+      backlogReminders.run().catch((err) => {
+        app.log.error(`Backlog reminder cron failed: ${err}`);
+      });
+    });
+
     app.addHook('onClose', () => {
       task.stop();
+      backlogTask.stop();
     });
   },
   { name: 'scheduler', dependencies: ['prisma', 'kafka'] },
