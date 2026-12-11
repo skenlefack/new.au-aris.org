@@ -433,17 +433,19 @@ export class NotificationConsumer {
         orderBy: { createdAt: 'desc' },
       });
 
-      const previous = (existing?.metadata ?? {}) as { submissionIds?: string[]; submitters?: string[] };
+      const previous = (existing?.metadata ?? {}) as { submissionIds?: string[]; submitters?: string[]; count?: number };
       const submissionIds = previous.submissionIds ?? [];
       if (submissionIds.includes(submissionId)) continue; // event redelivered
       const allIds = [...submissionIds, submissionId];
+      // Only the last 200 ids are kept, so the running count is the reference.
+      const count = (previous.count ?? submissionIds.length) + 1;
       const submitters = [...new Set([...(previous.submitters ?? []), submitterName])];
-      const text = validationPendingText(locale, allIds.length, submitters, campaignName);
+      const text = validationPendingText(locale, count, submitters, campaignName);
       const metadata = {
         kind: VALIDATION_PENDING,
         campaignId: campaignId ?? '',
         submissionIds: allIds.slice(-200),
-        count: allIds.length,
+        count,
         submitters: submitters.slice(0, 20),
         link: '/workflow',
       };

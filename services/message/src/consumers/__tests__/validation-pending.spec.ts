@@ -80,6 +80,15 @@ describe('fiches awaiting validation', () => {
     expect(notifications.send.mock.calls[0][0].subject).toContain('Disease Mapping');
   });
 
+  it('keeps counting beyond the ids it stores', async () => {
+    const existing = { id: 'n-old', metadata: { kind: 'VALIDATION_PENDING', campaignId: 'camp-1', submissionIds: ['sub-0'], count: 900 } };
+    const { handler, prisma } = setup({ validators: [VALIDATORS[1]], existing });
+    await handler(event);
+    const { data } = prisma.notification.update.mock.calls[0][0];
+    expect(data.metadata.count).toBe(901);
+    expect(data.subject).toBe('901 fiches to validate — Disease Mapping');
+  });
+
   it('does not count a redelivered event twice', async () => {
     const existing = { id: 'n-old', metadata: { kind: 'VALIDATION_PENDING', campaignId: 'camp-1', submissionIds: ['sub-1'] } };
     const { handler, notifications, prisma } = setup({ validators: [VALIDATORS[0]], existing });
