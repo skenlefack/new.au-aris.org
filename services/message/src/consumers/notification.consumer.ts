@@ -36,6 +36,50 @@ const VEILLE_ALERT_PRIORITY = Number(process.env['VEILLE_ALERT_PRIORITY'] ?? 60)
 /** Roles that triage veille signals: continental users see every signal, REC and national users their countries. */
 const VEILLE_TRIAGE_ROLES = ['SUPER_ADMIN', 'CONTINENTAL_ADMIN', 'VEILLE_MANAGER', 'VEILLE_ANALYST', 'REC_ADMIN', 'NATIONAL_ADMIN', 'DATA_STEWARD'];
 
+/** metadata.kind of the in-app notification telling a validator that fiches await validation. */
+const VALIDATION_PENDING = 'VALIDATION_PENDING';
+
+function pickLocalized(names: Record<string, string> | null, locale: string): string | null {
+  if (!names) return null;
+  // Untranslated languages are stored as "" — fall through them.
+  return names[locale] || names['en'] || names['fr'] || Object.values(names).find((v) => typeof v === 'string' && v) || null;
+}
+
+/** Subject and body of the "fiches to validate" notification, in the validator's language. */
+export function validationPendingText(
+  locale: string,
+  count: number,
+  submitters: string[],
+  campaignName: string | null,
+): { subject: string; body: string } {
+  const who = submitters.length > 3
+    ? `${submitters.slice(0, 3).join(', ')} +${submitters.length - 3}`
+    : submitters.join(', ');
+  const campaign = campaignName ?? '';
+  switch (locale) {
+    case 'fr':
+      return {
+        subject: `${count} fiche${count > 1 ? 's' : ''} à valider${campaign ? ` — ${campaign}` : ''}`,
+        body: `${count > 1 ? `${count} fiches soumises` : '1 fiche soumise'} par ${who} ${count > 1 ? 'attendent' : 'attend'} votre validation${campaign ? ` (campagne ${campaign})` : ''}.`,
+      };
+    case 'pt':
+      return {
+        subject: `${count} ficha${count > 1 ? 's' : ''} para validar${campaign ? ` — ${campaign}` : ''}`,
+        body: `${count > 1 ? `${count} fichas enviadas` : '1 ficha enviada'} por ${who} ${count > 1 ? 'aguardam' : 'aguarda'} a sua validação${campaign ? ` (campanha ${campaign})` : ''}.`,
+      };
+    case 'ar':
+      return {
+        subject: `${count} استمارة بانتظار التحقق${campaign ? ` — ${campaign}` : ''}`,
+        body: `${count} استمارة أرسلها ${who} بانتظار تحققك${campaign ? ` (حملة ${campaign})` : ''}.`,
+      };
+    default:
+      return {
+        subject: `${count} fiche${count > 1 ? 's' : ''} to validate${campaign ? ` — ${campaign}` : ''}`,
+        body: `${count > 1 ? `${count} fiches` : '1 fiche'} submitted by ${who} ${count > 1 ? 'await' : 'awaits'} your validation${campaign ? ` (campaign ${campaign})` : ''}.`,
+      };
+  }
+}
+
 /**
  * RBAC mapping: which roles should be notified at each workflow level.
  * Mirrors LEVEL_ROLES from workflow service entities.
@@ -333,16 +377,108 @@ export class NotificationConsumer {
     });
   }
 
+  /**
+   * Fiche submitted (web, import, mobile sync or resubmission after correction) — tell the
+   * collector's validators. They are the active validators of the collector's validation chain,
+   * the same people who see the fiche under "To review" on /workflow. One unread notification per
+   * validator and campaign is kept up to date, so a sync of 50 fiches does not raise 50 alerts.
+   */
   private async subscribeFormSubmitted(): Promise<void> {
     await this.kafkaConsumer.subscribe({ topic: TOPIC_MS_COLLECTE_FORM_SUBMITTED, groupId: GROUP_ID }, async (payload) => {
       const data = payload as any;
-      const templateData = {
-        campaignName: data.templateName, formId: data.formId, templateName: data.templateName,
-        dashboardUrl: `${process.env['DASHBOARD_URL'] ?? 'https://au-aris.org/dashboard'}/submissions/${data.formId}`,
-      };
-      await this.sendToPreferredChannels(data.supervisorId, data.tenantId, 'CAMPAIGN_ASSIGNED', templateData,
-        `A new ${data.templateName} form (${data.formId}) has been submitted and requires your review.`);
+      const submissionId: string | undefined = data?.submissionId;
+      const submittedBy: string | undefined = data?.submittedBy;
+      const campaignId: string | null = data?.campaignId ?? null;
+      if (!submissionId || !submittedBy || !this.prisma) return;
+      try {
+        await this.notifyValidators(submissionId, submittedBy, campaignId);
+      } catch (err) {
+        console.error(`[NotificationConsumer] Failed to notify validators of submission ${submissionId}:`, err);
+      }
     });
+  }
+
+  private async notifyValidators(submissionId: string, submittedBy: string, campaignId: string | null): Promise<void> {
+    const db = this.prisma as any;
+    const validators: Array<{ id: string; tenant_id: string; locale: string | null }> = await db.$queryRawUnsafe(
+      `SELECT DISTINCT u.id, u.tenant_id, u.locale
+         FROM public.collecte_validation_chains c
+         JOIN public.users u ON u.id = c.validator_id
+        WHERE c.user_id = $1::uuid AND c.is_active AND u.is_active AND u.id <> $1::uuid`,
+      submittedBy,
+    );
+    if (validators.length === 0) return;
+
+    const [submitter]: Array<{ name: string | null }> = await db.$queryRawUnsafe(
+      `SELECT NULLIF(trim(coalesce(first_name, '') || ' ' || coalesce(last_name, '')), '') AS name
+         FROM public.users WHERE id = $1::uuid`,
+      submittedBy,
+    );
+    const submitterName = submitter?.name ?? 'A collector';
+    const campaignNames = campaignId ? await this.campaignNames(campaignId) : null;
+
+    for (const v of validators) {
+      const locale = v.locale ?? DEFAULT_LOCALE;
+      const campaignName = pickLocalized(campaignNames, locale);
+      const existing = await db.notification.findFirst({
+        where: {
+          userId: v.id,
+          channel: NotificationChannel.IN_APP,
+          readAt: null,
+          AND: [
+            { metadata: { path: ['kind'], equals: VALIDATION_PENDING } },
+            { metadata: { path: ['campaignId'], equals: campaignId ?? '' } },
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      const previous = (existing?.metadata ?? {}) as { submissionIds?: string[]; submitters?: string[] };
+      const submissionIds = previous.submissionIds ?? [];
+      if (submissionIds.includes(submissionId)) continue; // event redelivered
+      const allIds = [...submissionIds, submissionId];
+      const submitters = [...new Set([...(previous.submitters ?? []), submitterName])];
+      const text = validationPendingText(locale, allIds.length, submitters, campaignName);
+      const metadata = {
+        kind: VALIDATION_PENDING,
+        campaignId: campaignId ?? '',
+        submissionIds: allIds.slice(-200),
+        count: allIds.length,
+        submitters: submitters.slice(0, 20),
+        link: '/workflow',
+      };
+
+      if (existing) {
+        // Bring it back to the top of the list with the new count.
+        await db.notification.update({
+          where: { id: existing.id },
+          data: { subject: text.subject, body: text.body, metadata, createdAt: new Date() },
+        });
+      } else {
+        await this.notificationService.send(
+          { userId: v.id, channel: NotificationChannel.IN_APP, subject: text.subject, body: text.body, metadata },
+          v.tenant_id,
+        );
+      }
+    }
+  }
+
+  /** Campaign name per language: collection campaigns store {en, fr, ...}, legacy campaigns a plain string. */
+  private async campaignNames(campaignId: string): Promise<Record<string, string> | null> {
+    const db = this.prisma as any;
+    try {
+      const rows: Array<{ name: unknown }> = await db.$queryRawUnsafe(
+        `SELECT name FROM public.collection_campaigns WHERE id = $1::uuid
+         UNION ALL SELECT to_jsonb(name) FROM public.campaigns WHERE id = $1::uuid LIMIT 1`,
+        campaignId,
+      );
+      const name = rows[0]?.name;
+      if (typeof name === 'string') return { en: name };
+      if (name && typeof name === 'object') return name as Record<string, string>;
+    } catch {
+      // The name is only a convenience in the message.
+    }
+    return null;
   }
 
   /**

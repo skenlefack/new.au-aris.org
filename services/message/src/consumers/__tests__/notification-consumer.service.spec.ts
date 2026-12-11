@@ -242,37 +242,5 @@ describe('NotificationConsumer', () => {
     });
   });
 
-  describe('form submitted', () => {
-    it('should notify supervisor about new submission', async () => {
-      const handler = getHandler(kafkaConsumer, TOPIC_MS_COLLECTE_FORM_SUBMITTED);
-
-      await handler({
-        formId: 'form-001',
-        templateId: 'tpl-001',
-        submittedBy: 'agent-001',
-        supervisorId: 'supervisor-001',
-        tenantId: 'tenant-ke',
-        templateName: 'Monthly Disease Report',
-      });
-
-      expect(notificationService.send).toHaveBeenCalledTimes(2);
-
-      expect(notificationService.send).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'supervisor-001',
-          channel: NotificationChannel.IN_APP,
-          body: expect.stringContaining('Monthly Disease Report'),
-        }),
-        'tenant-ke',
-      );
-
-      expect(notificationService.send).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'supervisor-001',
-          channel: NotificationChannel.EMAIL,
-        }),
-        'tenant-ke',
-      );
-    });
-  });
+  // Form submitted → validators: see validation-pending.spec.ts
 });
