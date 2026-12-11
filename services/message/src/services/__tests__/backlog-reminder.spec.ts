@@ -18,7 +18,7 @@ function setup(opts: { existing?: unknown; emailedToday?: number } = {}) {
       count: vi.fn().mockResolvedValue(opts.emailedToday ?? 0),
     },
   };
-  const notifications = { send: vi.fn().mockResolvedValue({ data: { id: 'n1' } }) };
+  const notifications = { send: vi.fn().mockResolvedValue({ data: { id: 'n1', status: 'SENT' } }) };
   return { service: new BacklogReminderService(prisma as any, notifications as any), prisma, notifications };
 }
 
@@ -57,6 +57,16 @@ describe('BacklogReminderService', () => {
     expect(prisma.notification.update.mock.calls[0][0]).toMatchObject({ where: { id: 'n-old' }, data: { subject: '30 fiches attendent votre validation' } });
     expect(notifications.send).not.toHaveBeenCalled();
     expect(result.emails).toBe(0);
+  });
+
+  it('does not count an email that failed, and only delivered emails block today', async () => {
+    const { service, prisma, notifications } = setup();
+    notifications.send
+      .mockResolvedValueOnce({ data: { id: 'in-app', status: 'SENT' } })
+      .mockResolvedValueOnce({ data: { id: 'mail', status: 'FAILED' } });
+    const result = await service.run();
+    expect(result.emails).toBe(0);
+    expect(prisma.notification.count.mock.calls[0][0].where.status).toEqual({ in: ['SENT', 'DELIVERED'] });
   });
 
   it('keeps going when one validator fails', async () => {

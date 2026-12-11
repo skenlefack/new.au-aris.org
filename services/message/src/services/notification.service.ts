@@ -58,18 +58,18 @@ export class NotificationService {
     if (dto.channel === NotificationChannel.EMAIL && !dto.userId.includes('@')) {
       try {
         const user = await (this.prisma as any).$queryRawUnsafe(
-          `SELECT email FROM credential.users WHERE id = $1::uuid LIMIT 1`,
+          `SELECT email FROM public.users WHERE id = $1::uuid LIMIT 1`,
           dto.userId,
         );
         if (user?.[0]?.email) {
           recipientAddress = user[0].email;
         } else {
           console.warn(`[NotificationService] User ${dto.userId} not found — skipping email`);
-          return { data: notification as NotificationEntity };
+          return { data: await this.updateStatus(notification.id, { success: false, error: 'Recipient not found' }) };
         }
       } catch (err) {
         console.warn(`[NotificationService] Failed to resolve email for user ${dto.userId}:`, err);
-        return { data: notification as NotificationEntity };
+        return { data: await this.updateStatus(notification.id, { success: false, error: 'Recipient address lookup failed' }) };
       }
     }
 

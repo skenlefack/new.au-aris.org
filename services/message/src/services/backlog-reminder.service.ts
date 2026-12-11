@@ -175,18 +175,20 @@ export class BacklogReminderService {
 
         const startOfDay = new Date();
         startOfDay.setUTCHours(0, 0, 0, 0);
+        // Only emails that went out count: a failed one is retried on the next run.
         const emailedToday = await db.notification.count({
           where: {
             userId: b.userId, channel: NotificationChannel.EMAIL, createdAt: { gte: startOfDay },
+            status: { in: ['SENT', 'DELIVERED'] },
             metadata: { path: ['kind'], equals: VALIDATION_BACKLOG },
           },
         });
         if (emailedToday === 0) {
-          await this.notificationService.send(
+          const sent = await this.notificationService.send(
             { userId: b.userId, channel: NotificationChannel.EMAIL, subject: `[ARIS] ${msg.subject}`, body: msg.html, metadata },
             b.tenantId,
           );
-          emails++;
+          if (sent?.data?.status === 'SENT' || sent?.data?.status === 'DELIVERED') emails++;
         }
       } catch (err) {
         console.error(`[BacklogReminder] Reminder failed for user ${b.userId}:`, err);

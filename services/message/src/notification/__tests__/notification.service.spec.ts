@@ -13,6 +13,7 @@ import { NotificationService } from '../../services/notification.service';
 
 function mockPrismaService() {
   return {
+    $queryRawUnsafe: vi.fn().mockResolvedValue([{ email: 'user-001@example.org' }]),
     notification: {
       create: vi.fn(),
       findMany: vi.fn(),
@@ -121,10 +122,34 @@ describe('NotificationService', () => {
       );
 
       expect(emailCh.send).toHaveBeenCalledWith(
-        expect.objectContaining({ to: 'user-001', subject: 'Test' }),
+        expect.objectContaining({ to: 'user-001@example.org', subject: 'Test' }),
       );
       expect(smsCh.send).not.toHaveBeenCalled();
       expect(result.data.status).toBe(NotificationStatus.SENT);
+    });
+
+    it('should look the email address up in public.users', async () => {
+      prisma.notification.create.mockResolvedValue(notificationFixture());
+      prisma.notification.update.mockResolvedValue(notificationFixture({ status: NotificationStatus.SENT }));
+
+      await service.send({ userId: 'user-001', channel: NotificationChannel.EMAIL, subject: 'Test', body: 'Body' }, 'tenant-ke');
+
+      expect(prisma.$queryRawUnsafe.mock.calls[0][0]).toContain('FROM public.users');
+      expect(prisma.$queryRawUnsafe.mock.calls[0][1]).toBe('user-001');
+    });
+
+    it('should mark the email FAILED without sending when the user has no address', async () => {
+      prisma.$queryRawUnsafe.mockResolvedValue([]);
+      prisma.notification.create.mockResolvedValue(notificationFixture());
+      prisma.notification.update.mockResolvedValue(notificationFixture({ status: NotificationStatus.FAILED }));
+
+      const result = await service.send({ userId: 'ghost', channel: NotificationChannel.EMAIL, subject: 'Test', body: 'Body' }, 'tenant-ke');
+
+      expect(emailCh.send).not.toHaveBeenCalled();
+      expect(prisma.notification.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: NotificationStatus.FAILED, failReason: 'Recipient not found' }),
+      }));
+      expect(result.data.status).toBe(NotificationStatus.FAILED);
     });
 
     it('should route SMS to sms channel', async () => {
