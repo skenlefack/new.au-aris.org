@@ -108,8 +108,8 @@ export class NotificationService {
     const skip = (page - 1) * limit;
     const orderBy = { [query.sort ?? 'createdAt']: query.order ?? 'desc' };
 
-    const where: Record<string, unknown> = { userId, tenantId };
-    if (query.channel) where['channel'] = query.channel;
+    // The inbox (web bell, mobile) shows in-app notifications; emails and SMS are kept as delivery records.
+    const where: Record<string, unknown> = { userId, tenantId, channel: query.channel ?? NotificationChannel.IN_APP };
     if (query.status) where['status'] = query.status;
 
     const [data, total] = await Promise.all([
@@ -122,7 +122,7 @@ export class NotificationService {
 
   async getUnreadCount(userId: string, tenantId: string): Promise<ApiResponse<{ count: number }>> {
     const count = await (this.prisma as any).notification.count({
-      where: { userId, tenantId, readAt: null },
+      where: { userId, tenantId, channel: NotificationChannel.IN_APP, readAt: null },
     });
     return { data: { count } };
   }

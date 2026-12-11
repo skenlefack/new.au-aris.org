@@ -5,6 +5,7 @@ import {
   TenantLevel,
   TOPIC_SYS_MESSAGE_NOTIFICATION_SENT,
   TOPIC_SYS_MESSAGE_NOTIFICATION_FAILED,
+  MAX_LIMIT,
 } from '@aris/shared-types';
 import type { AuthenticatedUser } from '@aris/auth-middleware';
 import { NotificationService } from '../../services/notification.service';
@@ -404,7 +405,7 @@ describe('NotificationService', () => {
 
       expect(prisma.notification.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { userId: 'user-001', tenantId: 'tenant-ke' },
+          where: { userId: 'user-001', tenantId: 'tenant-ke', channel: NotificationChannel.IN_APP },
           skip: 0,
           take: 20,
           orderBy: { createdAt: 'desc' },
@@ -438,11 +439,20 @@ describe('NotificationService', () => {
       prisma.notification.findMany.mockResolvedValue([]);
       prisma.notification.count.mockResolvedValue(0);
 
-      await service.findAll('user-001', 'tenant-ke', { limit: 500 });
+      await service.findAll('user-001', 'tenant-ke', { limit: MAX_LIMIT + 500 });
 
       expect(prisma.notification.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ take: 100 }),
+        expect.objectContaining({ take: MAX_LIMIT }),
       );
+    });
+
+    it('should list another channel only when asked', async () => {
+      prisma.notification.findMany.mockResolvedValue([]);
+      prisma.notification.count.mockResolvedValue(0);
+
+      await service.findAll('user-001', 'tenant-ke', { channel: NotificationChannel.EMAIL });
+
+      expect(prisma.notification.findMany.mock.calls[0][0].where.channel).toBe(NotificationChannel.EMAIL);
     });
 
     it('should filter by channel', async () => {
@@ -485,7 +495,7 @@ describe('NotificationService', () => {
       const result = await service.getUnreadCount('user-001', 'tenant-ke');
 
       expect(prisma.notification.count).toHaveBeenCalledWith({
-        where: { userId: 'user-001', tenantId: 'tenant-ke', readAt: null },
+        where: { userId: 'user-001', tenantId: 'tenant-ke', channel: NotificationChannel.IN_APP, readAt: null },
       });
       expect(result.data.count).toBe(5);
     });
