@@ -34,6 +34,7 @@ import type {
 import type { AuthenticatedUser } from '@aris/auth-middleware';
 import type { SubmissionEntity } from '../submission/entities/submission.entity';
 import { DuplicateService, type DuplicateCandidate, type DuplicateInfo } from './duplicates/duplicate.service';
+import { decisionOf, notifySubmitterOfDecision } from './decision-notifier';
 
 const SERVICE_NAME = 'collecte-service';
 
@@ -419,6 +420,12 @@ export class SubmissionService {
 
     const auditAction = dto.status === 'VALIDATED' ? 'VALIDATE' : dto.status === 'REJECTED' ? 'REJECT' : dto.status === 'RETURNED' ? 'RETURN' : 'UPDATE';
     await this.auditor?.(auditAction, id, user, dto.reason ?? null, { status: submission.status }, { status: dto.status }, submission.dataClassification);
+
+    // Tell the collector (validated / rejected / returned)
+    const decision = decisionOf(dto.status, dto.reason);
+    if (decision && submission.status !== dto.status) {
+      await notifySubmitterOfDecision(this.prisma, submission, decision, dto.reason ?? null, user.userId);
+    }
 
     return { data: updated as unknown as SubmissionEntity };
   }
