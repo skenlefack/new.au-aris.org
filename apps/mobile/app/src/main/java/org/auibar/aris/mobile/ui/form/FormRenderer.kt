@@ -36,6 +36,7 @@ import org.auibar.aris.mobile.ui.form.components.PhotoCaptureField
 import org.auibar.aris.mobile.ui.form.components.SpeciesSelectorField
 import org.auibar.aris.mobile.ui.form.engine.AdminFieldView
 import org.auibar.aris.mobile.ui.form.engine.AdminLocation
+import org.auibar.aris.mobile.ui.form.engine.FieldVisibility
 import org.auibar.aris.mobile.ui.form.model.FieldCondition
 import org.auibar.aris.mobile.ui.form.model.FormField
 import org.auibar.aris.mobile.ui.form.model.FormFieldType
@@ -55,8 +56,8 @@ fun FormRenderer(
     adminFieldView: (FormField) -> AdminFieldView = { AdminFieldView(it.adminLevels, emptyMap()) },
     masterDataOptions: Map<String, List<SelectOption>> = emptyMap(),
     onValueChange: (String, String) -> Unit,
-    onCaptureLocation: () -> Unit,
-    onTakePhoto: () -> Unit,
+    onCaptureLocation: (fieldKey: String) -> Unit,
+    onTakePhoto: (fieldKey: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Group fields by section
@@ -100,7 +101,7 @@ fun FormRenderer(
                 // Check field visibility conditions
                 if (field.hidden) return@forEach
                 if (field.conditions.isNotEmpty()) {
-                    val visible = evaluateConditions(field.conditions, field.conditionLogic, values)
+                    val visible = FieldVisibility.conditionsMet(field.conditions, field.conditionLogic, values)
                     if (!visible) return@forEach
                 }
 
@@ -182,7 +183,7 @@ fun FormRenderer(
                     )
                     FormFieldType.LOCATION -> FormLocationField(
                         label = field.label, value = value,
-                        onCaptureLocation = onCaptureLocation,
+                        onCaptureLocation = { onCaptureLocation(field.key) },
                         error = error, required = field.required,
                     )
                     FormFieldType.GEO_SELECTOR -> FormGeoSelectorField(
@@ -225,12 +226,12 @@ fun FormRenderer(
                     }
                     FormFieldType.PHOTO_CAPTURE -> PhotoCaptureField(
                         label = field.label, value = value,
-                        onTakePhoto = onTakePhoto,
+                        onTakePhoto = { onTakePhoto(field.key) },
                         error = error, required = field.required,
                     )
                     FormFieldType.FILE_UPLOAD -> PhotoCaptureField(
                         label = field.label, value = value,
-                        onTakePhoto = onTakePhoto,
+                        onTakePhoto = { onTakePhoto(field.key) },
                         error = error, required = field.required,
                     )
                     FormFieldType.HEADING -> FormHeadingField(label = field.label)
@@ -282,37 +283,4 @@ fun FormRenderer(
             }
         }
     }
-}
-
-private fun evaluateConditions(
-    conditions: List<FieldCondition>,
-    logic: String,
-    values: Map<String, String>,
-): Boolean {
-    if (conditions.isEmpty()) return true
-    val results = conditions.map { cond ->
-        val fieldValue = values[cond.field].orEmpty()
-        val condResult = when (cond.operator) {
-            "equals" -> fieldValue == cond.value
-            "notEquals" -> fieldValue != cond.value
-            "contains" -> fieldValue.contains(cond.value ?: "", ignoreCase = true)
-            "isEmpty" -> fieldValue.isBlank()
-            "isNotEmpty" -> fieldValue.isNotBlank()
-            "greaterThan" -> (fieldValue.toDoubleOrNull() ?: 0.0) > (cond.value?.toDoubleOrNull() ?: 0.0)
-            "lessThan" -> (fieldValue.toDoubleOrNull() ?: 0.0) < (cond.value?.toDoubleOrNull() ?: 0.0)
-            "in" -> cond.value?.split(",")?.map { it.trim() }?.contains(fieldValue) ?: false
-            "isTrue" -> fieldValue == "true"
-            "isFalse" -> fieldValue != "true"
-            "startsWith" -> fieldValue.startsWith(cond.value ?: "", ignoreCase = true)
-            "endsWith" -> fieldValue.endsWith(cond.value ?: "", ignoreCase = true)
-            else -> true
-        }
-        // Invert for "hide" action
-        when (cond.action) {
-            "hide" -> !condResult
-            "show" -> condResult
-            else -> condResult
-        }
-    }
-    return if (logic == "any") results.any { it } else results.all { it }
 }

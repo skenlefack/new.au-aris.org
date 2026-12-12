@@ -3,6 +3,7 @@ package org.auibar.aris.mobile.ui.notification
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +36,13 @@ class NotificationListViewModel @Inject constructor(
     val uiState: StateFlow<NotificationUiState> = _uiState.asStateFlow()
 
     init {
-        refresh()
+        // The server only writes in-app notifications (no push to phones): poll like the web bell does
+        viewModelScope.launch {
+            while (true) {
+                refresh()
+                delay(POLL_INTERVAL_MS)
+            }
+        }
     }
 
     fun refresh() {
@@ -47,6 +54,10 @@ class NotificationListViewModel @Inject constructor(
                 error = result.exceptionOrNull()?.message,
             )
         }
+    }
+
+    companion object {
+        private const val POLL_INTERVAL_MS = 120_000L
     }
 
     fun markAsRead(id: String) {

@@ -6,6 +6,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -53,6 +54,7 @@ class SyncWorker @AssistedInject constructor(
         private const val TAG = "SyncWorker"
         private const val MAX_RETRIES = 5
         const val WORK_NAME = "aris_periodic_sync"
+        const val SEND_NOW_WORK_NAME = "aris_send_now"
 
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()
@@ -81,7 +83,12 @@ class SyncWorker @AssistedInject constructor(
                 .setConstraints(constraints)
                 .build()
 
-            WorkManager.getInstance(context).enqueue(request)
+            // Fiches saved offline each ask for a send: one queued send covers them all
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                SEND_NOW_WORK_NAME,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                request,
+            )
         }
     }
 }

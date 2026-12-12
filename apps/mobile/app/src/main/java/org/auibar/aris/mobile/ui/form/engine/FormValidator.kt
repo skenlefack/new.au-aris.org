@@ -18,6 +18,8 @@ class FormValidator {
         val errors = mutableListOf<ValidationError>()
 
         for (field in fields) {
+            // A field the agent cannot see is not checked (web FormRenderer: conditions + hidden)
+            if (!FieldVisibility.isVisible(field, values)) continue
             if (field.type == FormFieldType.ADMIN_CASCADER) {
                 errors.addAll(validateAdminLocation(field, values, adminVisibleLevels(field)))
                 continue

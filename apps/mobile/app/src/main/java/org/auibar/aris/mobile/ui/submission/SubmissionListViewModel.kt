@@ -1,16 +1,20 @@
 package org.auibar.aris.mobile.ui.submission
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import org.auibar.aris.mobile.data.local.dao.CampaignDao
 import org.auibar.aris.mobile.data.repository.Submission
 import org.auibar.aris.mobile.data.repository.SubmissionRepository
+import org.auibar.aris.mobile.sync.SyncWorker
 import javax.inject.Inject
 
 data class SubmissionFilter(
@@ -36,8 +40,9 @@ data class SubmissionListUiState(
 
 @HiltViewModel
 class SubmissionListViewModel @Inject constructor(
-    submissionRepository: SubmissionRepository,
+    private val submissionRepository: SubmissionRepository,
     campaignDao: CampaignDao,
+    @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
     private val _filter = MutableStateFlow(SubmissionFilter())
@@ -86,6 +91,22 @@ class SubmissionListViewModel @Inject constructor(
 
     fun clearFilters() {
         _filter.value = SubmissionFilter()
+    }
+
+    fun sendDuplicateAnyway(submissionId: String, reason: String) {
+        viewModelScope.launch {
+            if (submissionRepository.confirmDuplicate(submissionId, reason)) SyncWorker.triggerNow(appContext)
+        }
+    }
+
+    fun sendAgain(submissionId: String) {
+        viewModelScope.launch {
+            if (submissionRepository.retryFailed(submissionId)) SyncWorker.triggerNow(appContext)
+        }
+    }
+
+    fun deleteUnsent(submissionId: String) {
+        viewModelScope.launch { submissionRepository.deleteUnsent(submissionId) }
     }
 
     private fun matchesQuery(sub: Submission, query: String, campaignNames: Map<String, String>): Boolean {

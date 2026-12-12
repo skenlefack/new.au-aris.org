@@ -1,42 +1,45 @@
 package org.auibar.aris.mobile.data.repository
 
-import org.auibar.aris.mobile.data.local.dao.CampaignDao
-import org.auibar.aris.mobile.data.local.dao.CampaignTargetDao
-import org.auibar.aris.mobile.data.local.dao.DiseaseDao
-import org.auibar.aris.mobile.data.local.dao.FormTemplateDao
-import org.auibar.aris.mobile.data.local.dao.FormTemplateTargetDao
-import org.auibar.aris.mobile.data.local.dao.GeoDao
-import org.auibar.aris.mobile.data.local.dao.SpeciesDao
+import android.util.Log
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.auibar.aris.mobile.data.local.dao.SubmissionDao
-import org.auibar.aris.mobile.data.local.entity.DiseaseEntity
-import org.auibar.aris.mobile.data.local.entity.FormTemplateEntity
-import org.auibar.aris.mobile.data.local.entity.GeoEntity
-import org.auibar.aris.mobile.data.local.entity.SpeciesEntity
-import org.auibar.aris.mobile.data.mapper.TargetMapper
-import org.auibar.aris.mobile.data.remote.dto.WorkflowUpdateDto
-import org.auibar.aris.mobile.data.remote.dto.QualityResultDto
-import org.auibar.aris.mobile.BuildConfig
-import org.auibar.aris.mobile.data.remote.api.SyncApi
-import org.auibar.aris.mobile.data.remote.dto.SubmissionDto
-import org.auibar.aris.mobile.data.remote.dto.SyncRequest
+import org.auibar.aris.mobile.data.local.entity.SubmissionEntity
+import kotlinx.serialization.json.JsonPrimitive
+import org.auibar.aris.mobile.data.remote.api.CreateSubmissionResult
+import org.auibar.aris.mobile.data.remote.api.DriveApi
+import org.auibar.aris.mobile.data.remote.api.SubmissionApi
+import org.auibar.aris.mobile.data.remote.dto.CreateSubmissionBody
+import org.auibar.aris.mobile.data.remote.dto.DuplicateOverride
+import org.auibar.aris.mobile.ui.form.engine.FormDataEncoder
 import org.auibar.aris.mobile.util.TokenManager
+import java.io.File
+import java.time.Instant
 import javax.inject.Inject
 
+/**
+ * Sends queued fiches with POST /api/v1/collecte/submissions, exactly as the web does:
+ * one request per fiche, a stable clientKey (a re-send never creates a copy), and the
+ * duplicate dialog's reason when the agent confirmed a probable duplicate.
+ */
 class SyncRepository @Inject constructor(
-    private val syncApi: SyncApi,
+    private val submissionApi: SubmissionApi,
     private val submissionDao: SubmissionDao,
-    private val campaignDao: CampaignDao,
-    private val campaignTargetDao: CampaignTargetDao,
-    private val formTemplateDao: FormTemplateDao,
-    private val formTemplateTargetDao: FormTemplateTargetDao,
-    private val speciesDao: SpeciesDao,
-    private val diseaseDao: DiseaseDao,
-    private val geoDao: GeoDao,
     private val tokenManager: TokenManager,
+    private val driveApi: DriveApi,
 ) {
     companion object {
-        const val BATCH_SIZE = 10
+        private const val TAG = "SyncRepository"
         private const val CLEANUP_DAYS = 30
+
+        /**
+         * Coming back online starts several workers at once (periodic + one per fiche saved offline):
+         * one run at a time, or the same fiche and photos would be sent twice in parallel.
+         */
+        private val sending = Mutex()
     }
 
     /** Clean up old synced submissions (>30 days). Called from CacheRefreshWorker. */
@@ -45,175 +48,107 @@ class SyncRepository @Inject constructor(
         submissionDao.deleteSyncedOlderThan(cutoff)
     }
 
-    suspend fun performSync(): Result<SyncResult> {
+    suspend fun performSync(): Result<SyncResult> = sending.withLock { sendPending() }
+
+    private suspend fun sendPending(): Result<SyncResult> {
         return try {
-            val pendingSubmissions = submissionDao.getPendingSync()
-            // Paginate: send in batches of BATCH_SIZE to avoid timeout on degraded networks
-            val batches = pendingSubmissions.chunked(BATCH_SIZE)
+            var sent = 0
+            var refused = 0
+            var duplicates = 0
 
-            var totalAccepted = 0
-            var totalRejected = 0
-            var totalConflicts = 0
+            for (entity in submissionDao.getPendingSync()) {
+                val parsed = entity.toCreateBody() ?: run {
+                    // The server would refuse it every time: keep it on the phone, marked failed.
+                    submissionDao.updateSyncError(entity.id, "FAILED", "Local data is not a valid JSON object")
+                    refused++
+                    null
+                } ?: continue
 
-            for (batch in batches) {
-                val submissionDtos = batch.map { entity ->
-                    SubmissionDto(
-                        id = entity.id,
-                        tenantId = entity.tenantId,
-                        campaignId = entity.campaignId,
-                        templateId = entity.templateId,
-                        data = entity.data,
-                        domain = entity.domain,
-                        gpsLat = entity.gpsLat,
-                        gpsLng = entity.gpsLng,
-                        gpsAccuracy = entity.gpsAccuracy,
-                        offlineCreatedAt = entity.offlineCreatedAt,
-                    )
-                }
-
-                val response = try {
-                    syncApi.sync(
-                        SyncRequest(
-                            submissions = submissionDtos,
-                            lastSyncAt = tokenManager.lastSyncAt,
-                            deviceId = tokenManager.deviceId,
-                            clientVersion = BuildConfig.VERSION_NAME,
-                        )
-                    )
+                // Photos taken offline go to the drive first; the fiche then carries the file objects
+                val data = try {
+                    uploadLocalFiles(entity.id, parsed.data)
                 } catch (e: Exception) {
-                    // If a batch fails, stop and retry remaining on next run
-                    break
+                    Log.w(TAG, "Photo upload stopped: ${e.message}")
+                    return Result.failure(e)
                 }
+                val body = parsed.copy(data = data)
 
-                val syncData = response.data ?: break // Server returned error without data
-                val now = System.currentTimeMillis()
-
-                processSyncResponse(syncData, now)
-
-                totalAccepted += syncData.accepted.size
-                totalRejected += syncData.rejected.size
-                totalConflicts += syncData.conflicts.size
+                when (val result = submissionApi.create(body)) {
+                    is CreateSubmissionResult.Created -> {
+                        submissionDao.markSent(entity.id, result.serverId, System.currentTimeMillis())
+                        sent++
+                    }
+                    is CreateSubmissionResult.DuplicateSuspected -> {
+                        submissionDao.markDuplicate(entity.id, result.message, result.candidates.toString())
+                        duplicates++
+                    }
+                    is CreateSubmissionResult.Refused -> {
+                        submissionDao.updateSyncError(entity.id, "FAILED", result.message)
+                        refused++
+                    }
+                    is CreateSubmissionResult.Retry -> {
+                        // Offline or server busy: the rest stays PENDING for the next run
+                        Log.w(TAG, "Sending stopped: ${result.message}")
+                        return Result.failure(IllegalStateException(result.message))
+                    }
+                }
             }
 
             tokenManager.lastSyncAt = System.currentTimeMillis()
-
-            Result.success(
-                SyncResult(
-                    accepted = totalAccepted,
-                    rejected = totalRejected,
-                    conflicts = totalConflicts,
-                )
-            )
+            Result.success(SyncResult(accepted = sent, rejected = refused, duplicates = duplicates))
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    private suspend fun processSyncResponse(
-        syncData: org.auibar.aris.mobile.data.remote.dto.SyncResponse,
-        now: Long,
-    ) {
-        // Mark accepted submissions
-        syncData.accepted.forEach { id ->
-            submissionDao.updateSyncStatus(id, "SYNCED", now)
-        }
-
-        // Mark rejected submissions
-        syncData.rejected.forEach { rejected ->
-            submissionDao.updateSyncError(
-                rejected.id,
-                "FAILED",
-                rejected.errors.joinToString("; "),
-            )
-        }
-
-        // Mark conflicts with server version data
-        syncData.conflicts.forEach { conflict ->
-            submissionDao.markConflict(conflict.id, conflict.serverVersion)
-        }
-
-        // Update campaigns + their targets
-        if (syncData.updatedCampaigns.isNotEmpty()) {
-            val entities = syncData.updatedCampaigns.map { it.toEntity(now) }
-            campaignDao.upsertAll(entities)
-            syncData.updatedCampaigns.forEach { dto ->
-                val targets = TargetMapper.campaignTargetsFromDto(dto, now)
-                campaignTargetDao.replaceForCampaign(dto.id, targets)
+    /**
+     * Replaces each "local:<path>" answer by the uploaded file object (web FileUploadField shape) and saves
+     * the result on the phone, so a later retry does not upload the same photo again.
+     */
+    private suspend fun uploadLocalFiles(submissionId: String, data: JsonObject): JsonObject {
+        val local = data.filterValues { (it as? JsonPrimitive)?.content?.startsWith(FormDataEncoder.LOCAL_FILE_PREFIX) == true }
+        if (local.isEmpty()) return data
+        val updated = data.toMutableMap()
+        val uploadedFiles = mutableListOf<File>()
+        for ((key, value) in local) {
+            val file = File((value as JsonPrimitive).content.removePrefix(FormDataEncoder.LOCAL_FILE_PREFIX))
+            if (!file.exists()) {
+                Log.w(TAG, "Photo of $key is gone from the phone, answer dropped")
+                updated.remove(key)
+                continue
             }
+            updated[key] = driveApi.uploadFormFile(file, "image/jpeg", key)
+            uploadedFiles += file
         }
+        val result = JsonObject(updated)
+        submissionDao.updateData(submissionId, result.toString())
+        uploadedFiles.forEach { it.delete() }
+        return result
+    }
 
-        // Update form templates + their targets
-        if (syncData.updatedTemplates.isNotEmpty()) {
-            val entities = syncData.updatedTemplates.map { dto ->
-                FormTemplateEntity(
-                    id = dto.id,
-                    name = dto.name,
-                    domain = dto.domain,
-                    schema = dto.schema,
-                    uiSchema = dto.uiSchema,
-                    version = dto.version,
-                    syncedAt = now,
-                )
-            }
-            formTemplateDao.upsertAll(entities)
-            syncData.updatedTemplates.forEach { dto ->
-                val targets = TargetMapper.templateTargetsFromDto(dto, now)
-                formTemplateTargetDao.replaceForTemplate(dto.id, targets)
-            }
+    private fun SubmissionEntity.toCreateBody(): CreateSubmissionBody? {
+        val payload: JsonObject = try {
+            Json.parseToJsonElement(data).jsonObject
+        } catch (_: Exception) {
+            return null
         }
-
-        // Update referentials
-        val refs = syncData.updatedReferentials
-        if (refs.species.isNotEmpty()) {
-            speciesDao.upsertAll(refs.species.map { dto ->
-                SpeciesEntity(
-                    id = dto.id,
-                    commonName = dto.resolvedName,
-                    scientificName = dto.scientificName ?: "",
-                    category = dto.category ?: "OTHER",
-                    syncedAt = now,
-                )
-            })
-        }
-        if (refs.diseases.isNotEmpty()) {
-            diseaseDao.upsertAll(refs.diseases.map { dto ->
-                DiseaseEntity(
-                    id = dto.id,
-                    name = dto.resolvedName,
-                    woahCode = dto.woahCode,
-                    category = dto.category ?: "OTHER",
-                    isNotifiable = dto.isNotifiable,
-                    syncedAt = now,
-                )
-            })
-        }
-        if (refs.geoUnits.isNotEmpty()) {
-            geoDao.upsertAll(refs.geoUnits.map { dto ->
-                GeoEntity(
-                    id = dto.id,
-                    name = dto.resolvedName,
-                    level = dto.level,
-                    parentId = dto.parentId,
-                    isoCode = dto.isoCode ?: dto.countryCode,
-                    syncedAt = now,
-                )
-            })
-        }
-
-        // Update workflow statuses
-        syncData.workflowUpdates.forEach { wf: WorkflowUpdateDto ->
-            submissionDao.updateWorkflow(wf.submissionId, wf.level, wf.status)
-        }
-
-        // Update quality gate results
-        syncData.qualityResults.forEach { qr: QualityResultDto ->
-            submissionDao.updateQualityResults(qr.submissionId, qr.results)
-        }
+        return CreateSubmissionBody(
+            campaignId = campaignId,
+            data = payload,
+            clientKey = clientKey,
+            deviceId = tokenManager.deviceId,
+            gpsLat = gpsLat,
+            gpsLng = gpsLng,
+            gpsAccuracy = gpsAccuracy?.toDouble(),
+            offlineCreatedAt = Instant.ofEpochMilli(offlineCreatedAt).toString(),
+            duplicateOverride = duplicateReason?.takeIf { it.isNotBlank() }?.let { DuplicateOverride(it) },
+        )
     }
 }
 
 data class SyncResult(
     val accepted: Int,
     val rejected: Int,
-    val conflicts: Int,
+    /** Probable duplicates waiting for the agent's reason. */
+    val duplicates: Int = 0,
 )

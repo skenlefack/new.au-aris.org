@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +46,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +68,11 @@ import org.auibar.aris.mobile.ui.theme.SyncPending
 import org.auibar.aris.mobile.ui.theme.SyncSuccess
 import org.auibar.aris.mobile.util.PdfExporter
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +83,7 @@ fun SubmissionListScreen(
     onBack: () -> Unit,
     onSubmissionClick: (submissionId: String) -> Unit = {},
     onConflictClick: (submissionId: String) -> Unit = {},
+    onReviewClick: (serverSubmissionId: String) -> Unit = {},
     viewModel: SubmissionListViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -211,14 +220,18 @@ fun SubmissionListScreen(
                         SubmissionCard(
                             submission = submission,
                             campaignName = state.campaignNames[submission.campaignId],
-                            onClick = if (submission.syncStatus == "CONFLICT") {
-                                { onConflictClick(submission.id) }
-                            } else {
-                                { onSubmissionClick(submission.id) }
+                            onClick = when {
+                                submission.syncStatus == "CONFLICT" -> { { onConflictClick(submission.id) } }
+                                // Received by the server: follow it there (status, reason, correction)
+                                submission.serverId != null -> { { onReviewClick(submission.serverId) } }
+                                else -> { { onSubmissionClick(submission.id) } }
                             },
                             onExportError = {
                                 scope.launch { snackbarHostState.showSnackbar(exportErrorMsg) }
                             },
+                            onSendAnyway = { reason -> viewModel.sendDuplicateAnyway(submission.id, reason) },
+                            onSendAgain = { viewModel.sendAgain(submission.id) },
+                            onDelete = { viewModel.deleteUnsent(submission.id) },
                         )
                     }
                 }
@@ -233,6 +246,9 @@ private fun SubmissionCard(
     campaignName: String? = null,
     onClick: (() -> Unit)? = null,
     onExportError: () -> Unit = {},
+    onSendAnyway: (reason: String) -> Unit = {},
+    onSendAgain: () -> Unit = {},
+    onDelete: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy HH:mm", Locale.getDefault()) }
@@ -241,6 +257,7 @@ private fun SubmissionCard(
         "SYNCED" -> Triple(Icons.Default.CheckCircle, SyncSuccess, stringResource(R.string.synced))
         "FAILED" -> Triple(Icons.Default.Error, SyncFailed, stringResource(R.string.failed))
         "CONFLICT" -> Triple(Icons.Default.Warning, SyncConflict, stringResource(R.string.conflict))
+        "DUPLICATE" -> Triple(Icons.Default.Warning, SyncConflict, stringResource(R.string.status_duplicate))
         else -> Triple(Icons.Default.Schedule, SyncPending, stringResource(R.string.pending))
     }
     val submissionDate = dateFormat.format(Date(submission.offlineCreatedAt))
@@ -300,6 +317,14 @@ private fun SubmissionCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = SyncConflict,
                         modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                if (submission.syncStatus == "DUPLICATE" || submission.syncStatus == "FAILED") {
+                    UnsentFicheActions(
+                        submission = submission,
+                        onSendAnyway = onSendAnyway,
+                        onSendAgain = onSendAgain,
+                        onDelete = onDelete,
                     )
                 }
             }
@@ -363,6 +388,102 @@ private fun SubmissionCard(
 private fun statusColor(status: String) = when (status) {
     "SYNCED" -> SyncSuccess
     "FAILED" -> SyncFailed
-    "CONFLICT" -> SyncConflict
+    "CONFLICT", "DUPLICATE" -> SyncConflict
     else -> SyncPending
+}
+
+/**
+ * Same choices as the web duplicate dialog: a probable duplicate is sent again only with a reason
+ * (at least 5 characters); a refused fiche can be sent again (e.g. once the campaign has opened) or deleted.
+ */
+@Composable
+private fun UnsentFicheActions(
+    submission: Submission,
+    onSendAnyway: (String) -> Unit,
+    onSendAgain: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var askReason by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val isDuplicate = submission.syncStatus == "DUPLICATE"
+
+    if (isDuplicate) {
+        val candidates = remember(submission.serverData) { duplicateCandidates(submission.serverData) }
+        if (candidates.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.duplicate_similar),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            candidates.take(5).forEach { line ->
+                Text(text = "\u2022 $line", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+        if (isDuplicate) {
+            TextButton(onClick = { askReason = true }) { Text(stringResource(R.string.duplicate_send_anyway)) }
+        } else {
+            TextButton(onClick = onSendAgain) { Text(stringResource(R.string.fiche_send_again)) }
+        }
+        TextButton(onClick = { confirmDelete = true }) {
+            Text(stringResource(R.string.fiche_delete), color = SyncFailed)
+        }
+    }
+
+    if (askReason) {
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { askReason = false },
+            title = { Text(stringResource(R.string.duplicate_reason_title)) },
+            text = {
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(500) },
+                    placeholder = { Text(stringResource(R.string.duplicate_reason_hint)) },
+                    minLines = 3,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = reason.trim().length >= 5,
+                    onClick = { onSendAnyway(reason.trim()); askReason = false },
+                ) { Text(stringResource(R.string.duplicate_send_anyway)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askReason = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            text = { Text(stringResource(R.string.fiche_delete_confirm)) },
+            confirmButton = {
+                TextButton(onClick = { onDelete(); confirmDelete = false }) {
+                    Text(stringResource(R.string.fiche_delete), color = SyncFailed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+/** "2026-12-10 - Amira - SUBMITTED" for each candidate the server returned with the 409. */
+private fun duplicateCandidates(serverData: String?): List<String> {
+    if (serverData.isNullOrBlank()) return emptyList()
+    return try {
+        Json.parseToJsonElement(serverData).jsonArray.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            listOfNotNull(
+                o["submittedAt"]?.jsonPrimitive?.contentOrNull?.take(10),
+                o["submittedByName"]?.jsonPrimitive?.contentOrNull,
+                o["status"]?.jsonPrimitive?.contentOrNull,
+            ).joinToString(" \u00b7 ").ifBlank { null }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
 }

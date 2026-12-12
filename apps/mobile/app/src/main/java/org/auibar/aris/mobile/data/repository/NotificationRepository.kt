@@ -18,6 +18,7 @@ data class Notification(
     val type: String,
     val isRead: Boolean,
     val createdAt: Long,
+    val link: String? = null,
 )
 
 class NotificationRepository @Inject constructor(
@@ -60,13 +61,14 @@ class NotificationRepository @Inject constructor(
             val entities = response.data.map { dto ->
                 NotificationEntity(
                     id = dto.id,
-                    tenantId = dto.tenantId,
-                    title = dto.title,
+                    tenantId = dto.tenantId ?: tokenManager.tenantId.orEmpty(),
+                    title = dto.displayTitle,
                     body = dto.body,
-                    type = dto.type,
-                    isRead = dto.isRead,
-                    createdAt = parseTimestamp(dto.createdAt),
+                    type = dto.kind,
+                    isRead = dto.readAt != null,
+                    createdAt = dto.createdAt?.let { parseTimestamp(it) } ?: System.currentTimeMillis(),
                     readAt = dto.readAt?.let { parseTimestamp(it) },
+                    link = dto.link,
                 )
             }
             notificationDao.insertAll(entities)
@@ -111,5 +113,6 @@ class NotificationRepository @Inject constructor(
         type = type,
         isRead = isRead,
         createdAt = createdAt,
+        link = link,
     )
 }

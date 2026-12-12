@@ -8,334 +8,171 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.auibar.aris.mobile.data.remote.api.ValidationItemDto
-import org.auibar.aris.mobile.data.remote.dto.PotentialValidatorDto
-import org.auibar.aris.mobile.data.remote.dto.WorkflowDashboardDto
+import org.auibar.aris.mobile.data.remote.api.ReviewScope
+import org.auibar.aris.mobile.data.remote.api.ReviewSubmissionDto
 import org.auibar.aris.mobile.data.repository.ValidationRepository
+import org.auibar.aris.mobile.util.TokenManager
 import javax.inject.Inject
 
-/** Tab definitions matching web (To Validate, Rejected, Returned, Validated). */
-enum class ValidationTab(val statuses: List<String>) {
-    TO_VALIDATE(listOf("PENDING", "SUBMITTED", "IN_REVIEW", "ESCALATED")),
-    REJECTED(listOf("REJECTED")),
-    RETURNED(listOf("RETURNED")),
-    VALIDATED(listOf("VALIDATED", "APPROVED")),
+/** Same tabs as the web /workflow page; each is one submissions.status value. */
+enum class ValidationTab(val status: String) {
+    TO_VALIDATE("SUBMITTED"),
+    REJECTED("REJECTED"),
+    RETURNED("RETURNED"),
+    VALIDATED("VALIDATED"),
 }
 
-/** Data source for displayed items — workflow instances or collecte submissions. */
-enum class ValidationDataSource { WORKFLOW, SUBMISSIONS }
-
 data class ValidationUiState(
-    val items: List<ValidationItemDto> = emptyList(),
-    val dataSource: ValidationDataSource = ValidationDataSource.SUBMISSIONS,
+    val items: List<ReviewSubmissionDto> = emptyList(),
     val isLoading: Boolean = false,
-    val isError: Boolean = false,
     val errorMessage: String? = null,
     val page: Int = 1,
-    val totalPages: Int = 1,
     val total: Int = 0,
-    // Tabs
     val activeTab: ValidationTab = ValidationTab.TO_VALIDATE,
+    val scope: ReviewScope = ReviewScope.ALL,
     val tabCounts: Map<ValidationTab, Int> = emptyMap(),
-    // Filters
-    val levelFilter: String? = null,
-    val entityTypeFilter: String? = null,
     val searchQuery: String = "",
-    // Dashboard KPIs (server-driven)
-    val dashboard: WorkflowDashboardDto? = null,
-    // Selection for bulk actions
     val selectedIds: Set<String> = emptySet(),
-    val isBulkActioning: Boolean = false,
-    val bulkResultMessage: String? = null,
-    // Action state
-    val confirmingAction: ConfirmingAction? = null,
-    val actionComments: Map<String, String> = emptyMap(),
-    val isPerformingAction: Boolean = false,
-    // Validator chooser
-    val showValidatorChooser: Boolean = false,
-    val validatorChooserItemId: String? = null,
-    val potentialValidators: List<PotentialValidatorDto> = emptyList(),
-    val isLoadingValidators: Boolean = false,
-    val selectedValidatorId: String? = null,
-)
+    val isBulkRunning: Boolean = false,
+    val bulkResult: Pair<Int, Int>? = null,
+    val canDecide: Boolean = false,
+    val myUserId: String? = null,
+    val locale: String = "en",
+) {
+    val totalPages: Int get() = maxOf(1, (total + PAGE_SIZE - 1) / PAGE_SIZE)
 
-data class ConfirmingAction(
-    val id: String,
-    val action: String,
-)
+    /** Local search on what the row shows, like the web (campaign, collector, domain, id). */
+    val visibleItems: List<ReviewSubmissionDto>
+        get() {
+            val q = searchQuery.trim().lowercase()
+            if (q.isEmpty()) return items
+            return items.filter {
+                it.campaignLabel(locale).lowercase().contains(q) ||
+                    it.submittedByName.orEmpty().lowercase().contains(q) ||
+                    it.domain.orEmpty().lowercase().contains(q) ||
+                    it.id.lowercase().contains(q)
+            }
+        }
 
-private const val PAGE_SIZE = 20
+    /** Bulk validate only on the "To validate" tab (web disables bulk reject/return there). */
+    val bulkEnabled: Boolean get() = canDecide && activeTab == ValidationTab.TO_VALIDATE
+
+    companion object {
+        const val PAGE_SIZE = 20
+    }
+}
 
 @HiltViewModel
 class ValidationListViewModel @Inject constructor(
     private val repository: ValidationRepository,
+    private val tokenManager: TokenManager,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ValidationUiState())
+    private val _uiState = MutableStateFlow(
+        ValidationUiState(
+            canDecide = repository.canDecide,
+            myUserId = repository.myUserId,
+            locale = tokenManager.language,
+        ),
+    )
     val uiState: StateFlow<ValidationUiState> = _uiState.asStateFlow()
 
     init {
-        loadDashboard()
-        loadValidations()
+        refresh()
     }
 
-    /** Fetch real KPIs from /api/v1/workflow/dashboard. */
-    private fun loadDashboard() {
+    /** Reload the current page and the tab badges (called on open, on resume and after a decision). */
+    fun refresh() {
+        loadPage()
+        loadCounts()
+    }
+
+    private fun loadPage() {
+        val state = _uiState.value
         viewModelScope.launch {
-            val dashboard = repository.getDashboardMetrics()
-            if (dashboard != null) {
-                _uiState.update {
-                    it.copy(
-                        dashboard = dashboard,
-                        tabCounts = mapOf(
-                            ValidationTab.TO_VALIDATE to (dashboard.totalPending + dashboard.totalInReview + dashboard.totalEscalated),
-                            ValidationTab.REJECTED to dashboard.totalRejected,
-                            ValidationTab.RETURNED to 0, // Server may not have this separate
-                            ValidationTab.VALIDATED to dashboard.totalApproved,
-                        ),
-                    )
-                }
-            }
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            repository.list(state.activeTab.status, state.scope, state.page, ValidationUiState.PAGE_SIZE).fold(
+                onSuccess = { (items, total) ->
+                    _uiState.update { s ->
+                        s.copy(
+                            items = items,
+                            total = total,
+                            isLoading = false,
+                            selectedIds = s.selectedIds.filter { id -> items.any { it.id == id } }.toSet(),
+                        )
+                    }
+                },
+                onFailure = { e -> _uiState.update { it.copy(isLoading = false, errorMessage = e.message) } },
+            )
         }
     }
 
-    fun loadValidations() {
-        val state = _uiState.value
+    private fun loadCounts() {
+        val scope = _uiState.value.scope
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, isError = false, selectedIds = emptySet()) }
-
-            // Map tab to submission status for collecte endpoint
-            val submissionStatus = when (state.activeTab) {
-                ValidationTab.TO_VALIDATE -> "SUBMITTED"
-                ValidationTab.REJECTED -> "REJECTED"
-                ValidationTab.RETURNED -> "RETURNED"
-                ValidationTab.VALIDATED -> "VALIDATED"
-            }
-
-            // Try workflow instances first (like web: hasWorkflowData pattern)
-            val wfResult = repository.getValidations(
-                page = state.page,
-                limit = PAGE_SIZE,
-                level = state.levelFilter,
-                status = state.activeTab.statuses.firstOrNull(),
-                entityType = null,
-                campaignId = null,
-            )
-            val wfTotal = wfResult.getOrNull()?.meta?.total ?: 0
-
-            if (wfTotal > 0) {
-                // Use workflow instances
-                wfResult.fold(
-                    onSuccess = { data ->
-                        val total = data.meta?.total ?: data.items.size
-                        _uiState.update {
-                            it.copy(
-                                items = data.items,
-                                dataSource = ValidationDataSource.WORKFLOW,
-                                isLoading = false,
-                                total = total,
-                                totalPages = maxOf(1, (total + PAGE_SIZE - 1) / PAGE_SIZE),
-                            )
-                        }
-                    },
-                    onFailure = { e ->
-                        _uiState.update { it.copy(isLoading = false, isError = true, errorMessage = e.message) }
-                    },
-                )
-            } else {
-                // Fall back to collecte submissions (same as web)
-                val subResult = repository.getSubmissions(
-                    page = state.page,
-                    limit = PAGE_SIZE,
-                    status = submissionStatus,
-                )
-                subResult.fold(
-                    onSuccess = { data ->
-                        val total = data.meta?.total ?: data.items.size
-                        _uiState.update {
-                            it.copy(
-                                items = data.items,
-                                dataSource = ValidationDataSource.SUBMISSIONS,
-                                isLoading = false,
-                                total = total,
-                                totalPages = maxOf(1, (total + PAGE_SIZE - 1) / PAGE_SIZE),
-                            )
-                        }
-                    },
-                    onFailure = { e ->
-                        _uiState.update { it.copy(isLoading = false, isError = true, errorMessage = e.message) }
-                    },
-                )
-            }
+            val counts = ValidationTab.entries.mapNotNull { tab ->
+                repository.count(tab.status, scope)?.let { tab to it }
+            }.toMap()
+            _uiState.update { it.copy(tabCounts = counts) }
         }
     }
 
     fun setActiveTab(tab: ValidationTab) {
-        _uiState.update { it.copy(activeTab = tab, page = 1) }
-        loadValidations()
+        _uiState.update { it.copy(activeTab = tab, page = 1, selectedIds = emptySet()) }
+        loadPage()
     }
 
-    fun setLevelFilter(level: String?) {
-        _uiState.update { it.copy(levelFilter = level, page = 1) }
-        loadValidations()
+    fun setScope(scope: ReviewScope) {
+        _uiState.update { it.copy(scope = scope, page = 1, selectedIds = emptySet()) }
+        refresh()
     }
 
     fun setSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query, page = 1) }
-        // Search is local filter only for now
+        _uiState.update { it.copy(searchQuery = query) }
     }
 
     fun nextPage() {
-        val state = _uiState.value
-        if (state.page < state.totalPages) {
+        if (_uiState.value.page < _uiState.value.totalPages) {
             _uiState.update { it.copy(page = it.page + 1) }
-            loadValidations()
+            loadPage()
         }
     }
 
     fun previousPage() {
-        val state = _uiState.value
-        if (state.page > 1) {
+        if (_uiState.value.page > 1) {
             _uiState.update { it.copy(page = it.page - 1) }
-            loadValidations()
+            loadPage()
         }
     }
 
-    // ── Selection for bulk actions ──
-
     fun toggleSelection(id: String) {
         _uiState.update {
-            val newSet = it.selectedIds.toMutableSet()
-            if (id in newSet) newSet.remove(id) else newSet.add(id)
-            it.copy(selectedIds = newSet)
+            it.copy(selectedIds = if (id in it.selectedIds) it.selectedIds - id else it.selectedIds + id)
         }
     }
 
     fun selectAll() {
-        _uiState.update { it.copy(selectedIds = it.items.map { item -> item.id }.toSet()) }
+        _uiState.update { s -> s.copy(selectedIds = s.visibleItems.filter { repository.canValidate(it) }.map { it.id }.toSet()) }
     }
 
     fun clearSelection() {
-        _uiState.update { it.copy(selectedIds = emptySet(), bulkResultMessage = null) }
+        _uiState.update { it.copy(selectedIds = emptySet()) }
     }
 
-    fun bulkAction(action: String, comment: String? = null) {
-        val state = _uiState.value
-        val ids = state.selectedIds.toList()
+    fun validateSelected() {
+        val ids = _uiState.value.selectedIds.toList()
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBulkActioning = true) }
-
-            val msg: String = if (state.dataSource == ValidationDataSource.SUBMISSIONS) {
-                // Submissions: call PATCH /collecte/submissions/:id/status for each
-                val reason = if (action.uppercase() == "REJECT") comment ?: "Bulk rejected"
-                    else if (action.uppercase() == "RETURN") comment ?: "Returned for correction"
-                    else null
-                val result = repository.bulkSubmissionAction(ids, action, reason)
-                if (result.failed.isEmpty()) {
-                    "${result.succeeded.size} OK"
-                } else {
-                    "${result.succeeded.size} OK, ${result.failed.size} failed"
-                }
-            } else {
-                // Workflow instances: use the bulk-action endpoint
-                val result = repository.bulkAction(ids, action.uppercase(), comment)
-                if (result != null) {
-                    "${result.succeeded.size} OK, ${result.failed.size} failed"
-                } else {
-                    "Bulk action failed"
-                }
-            }
-
+            _uiState.update { it.copy(isBulkRunning = true) }
+            val result = repository.validateAll(ids)
             _uiState.update {
-                it.copy(isBulkActioning = false, selectedIds = emptySet(), bulkResultMessage = msg)
+                it.copy(isBulkRunning = false, selectedIds = emptySet(), bulkResult = result.succeeded to result.failed.size)
             }
-            loadDashboard()
-            loadValidations()
+            refresh()
         }
     }
 
-    fun dismissBulkMessage() {
-        _uiState.update { it.copy(bulkResultMessage = null) }
-    }
-
-    // ── Single item actions ──
-
-    fun startConfirming(id: String, action: String) {
-        _uiState.update { it.copy(confirmingAction = ConfirmingAction(id, action)) }
-    }
-
-    fun cancelConfirming() {
-        _uiState.update { it.copy(confirmingAction = null) }
-    }
-
-    fun setActionComment(id: String, comment: String) {
-        _uiState.update { it.copy(actionComments = it.actionComments + (id to comment)) }
-    }
-
-    fun showValidatorChooser(itemId: String) {
-        _uiState.update { it.copy(showValidatorChooser = true, validatorChooserItemId = itemId, isLoadingValidators = true, selectedValidatorId = null) }
-        viewModelScope.launch {
-            val validators = repository.getPotentialValidators()
-            _uiState.update { it.copy(potentialValidators = validators, isLoadingValidators = false) }
-        }
-    }
-
-    fun hideValidatorChooser() {
-        _uiState.update { it.copy(showValidatorChooser = false, validatorChooserItemId = null, potentialValidators = emptyList(), selectedValidatorId = null) }
-    }
-
-    fun selectValidator(validatorId: String) {
-        _uiState.update { it.copy(selectedValidatorId = validatorId) }
-    }
-
-    fun confirmSubmitForValidation() {
-        val state = _uiState.value
-        val itemId = state.validatorChooserItemId ?: return
-        val validatorId = state.selectedValidatorId ?: return
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isPerformingAction = true) }
-            // Create validation chain on-the-fly, then approve
-            val chainCreated = repository.createValidationChain(validatorId)
-            if (chainCreated) {
-                repository.approve(itemId, "Submitted for validation to selected validator")
-            }
-            _uiState.update { it.copy(isPerformingAction = false, showValidatorChooser = false, validatorChooserItemId = null, selectedValidatorId = null) }
-            loadDashboard()
-            loadValidations()
-        }
-    }
-
-    fun performAction() {
-        val state = _uiState.value
-        val confirming = state.confirmingAction ?: return
-        val comment = state.actionComments[confirming.id]
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isPerformingAction = true) }
-            val success = when (confirming.action) {
-                "approve" -> repository.approve(confirming.id, comment)
-                "reject" -> repository.reject(confirming.id, comment ?: "", comment)
-                "return" -> repository.returnItem(confirming.id, comment ?: "", comment)
-                "comment" -> repository.comment(confirming.id, comment ?: "")
-                "validate_submission" -> repository.validateSubmission(confirming.id, comment)
-                "reject_submission" -> repository.rejectSubmission(confirming.id, comment ?: "")
-                else -> false
-            }
-            if (success) {
-                _uiState.update {
-                    it.copy(
-                        confirmingAction = null,
-                        isPerformingAction = false,
-                        actionComments = it.actionComments - confirming.id,
-                    )
-                }
-                loadDashboard()
-                loadValidations()
-            } else {
-                _uiState.update { it.copy(isPerformingAction = false) }
-            }
-        }
+    fun dismissBulkResult() {
+        _uiState.update { it.copy(bulkResult = null) }
     }
 }

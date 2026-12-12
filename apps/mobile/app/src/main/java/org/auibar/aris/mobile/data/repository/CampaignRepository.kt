@@ -148,26 +148,23 @@ class CampaignRepository @Inject constructor(
 
     suspend fun refreshCampaigns(): Result<Unit> {
         return try {
-            val response = campaignApi.getActiveCampaigns()
+            val campaigns = campaignApi.getActiveCampaigns()
             val now = System.currentTimeMillis()
-            val entities = response.data.map { it.toEntity(now) }
+            val entities = campaigns.map { it.toEntity(now) }
 
-            // Reconciliation: find campaigns that are no longer visible (access revoked)
+            // Campaigns no longer active/visible leave the local list. Their fiches stay queued:
+            // the server answers for each one (closed campaign, no access…), as on the web.
             val serverIds = entities.map { it.id }.toSet()
-            val localIds = campaignDao.getAllIds().toSet()
-            val revokedIds = (localIds - serverIds).toList()
-
-            if (revokedIds.isNotEmpty()) {
-                // Mark pending/draft submissions as REVOKED (never lost)
-                submissionDao.markRevokedByCampaigns(revokedIds)
-                // Remove revoked campaigns from local DB (targets cascade-delete)
-                campaignDao.deleteByIds(revokedIds)
-                Timber.i("Revoked ${revokedIds.size} campaigns no longer visible")
+            val staleIds = (campaignDao.getAllIds().toSet() - serverIds).toList()
+            if (staleIds.isNotEmpty()) {
+                campaignDao.deleteByIds(staleIds)
+                Timber.i("Removed ${staleIds.size} campaigns no longer active")
             }
+            submissionDao.requeueRevoked()
 
             campaignDao.upsertAll(entities)
             // Persist targets for each campaign
-            response.data.forEach { dto ->
+            campaigns.forEach { dto ->
                 val targets = TargetMapper.campaignTargetsFromDto(dto, now)
                 campaignTargetDao.replaceForCampaign(dto.id, targets)
             }
@@ -180,8 +177,7 @@ class CampaignRepository @Inject constructor(
 
     suspend fun refreshCampaignDetail(campaignId: String): Result<Campaign> {
         return try {
-            val response = campaignApi.getCampaignDetail(campaignId)
-            val detail = response.data
+            val detail = campaignApi.getCampaignDetail(campaignId)
             val now = System.currentTimeMillis()
             val entity = CampaignEntity(
                 id = detail.id,

@@ -190,8 +190,8 @@ class InitialSyncViewModel @Inject constructor(
             updateProgress(completedCount, totalSteps)
 
             // Step 5: Reference Data
-            // Ref data for form selects is cached on-demand when user opens a form.
-            // We just count what's already available from species + diseases synced above.
+            // The form select lists were saved by campaignRefresher.forceRefresh() with the forms;
+            // here we just count species + diseases synced above.
             updateStep(5, StepStatus.IN_PROGRESS)
             try {
                 val refCount = try {

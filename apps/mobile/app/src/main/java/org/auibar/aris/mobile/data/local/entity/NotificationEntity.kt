@@ -20,4 +20,6 @@ data class NotificationEntity(
     val isRead: Boolean = false,
     val createdAt: Long,
     val readAt: Long? = null,
+    /** Web link of the notification (metadata.link), opened in the app when possible. */
+    val link: String? = null,
 )

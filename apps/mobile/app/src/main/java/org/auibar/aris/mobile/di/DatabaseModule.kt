@@ -33,6 +33,7 @@ import org.auibar.aris.mobile.data.local.migrations.MIGRATION_9_10
 import org.auibar.aris.mobile.data.local.migrations.MIGRATION_10_11
 import org.auibar.aris.mobile.data.local.migrations.MIGRATION_11_12
 import org.auibar.aris.mobile.data.local.migrations.MIGRATION_12_13
+import org.auibar.aris.mobile.data.local.migrations.MIGRATION_13_14
 import org.auibar.aris.mobile.data.local.dao.RefDataCacheDao
 import javax.inject.Singleton
 
@@ -48,7 +49,7 @@ object DatabaseModule {
             ArisDatabase::class.java,
             "aris_database",
         )
-            .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+            .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
             .fallbackToDestructiveMigration()
             .build()
     }

@@ -9,6 +9,8 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -93,6 +95,8 @@ import org.auibar.aris.mobile.ui.navigation.AppLockViewModel
 import org.auibar.aris.mobile.ui.submission.SubmissionListScreen
 import org.auibar.aris.mobile.ui.sync.InitialSyncScreen
 import org.auibar.aris.mobile.ui.tenant.TenantHierarchyScreen
+import org.auibar.aris.mobile.ui.validation.ReviewBadgeViewModel
+import org.auibar.aris.mobile.ui.validation.ReviewDetailScreen
 import org.auibar.aris.mobile.ui.validation.ValidationListScreen
 import org.auibar.aris.mobile.util.AppLockManager
 
@@ -104,11 +108,12 @@ object ArisRoutes {
     const val CAMPAIGNS = "campaigns"
     const val CAMPAIGN_DETAIL = "campaign/{campaignId}"
     const val CAMPAIGN_SUBMISSIONS = "campaign/{campaignId}/submissions"
-    const val FORM_FILL = "form/{campaignId}?templateId={templateId}&mode={mode}"
+    const val FORM_FILL = "form/{campaignId}?templateId={templateId}&mode={mode}&editId={editId}"
     const val FORM_FILL_BASE = "form/{campaignId}"
     const val SUBMISSIONS = "submissions"
     const val NOTIFICATIONS = "notifications"
     const val VALIDATION = "validation"
+    const val REVIEW_DETAIL = "review/{submissionId}"
     const val SETTINGS = "settings"
     const val LIVESTOCK_CENSUS = "livestock-census/{campaignId}"
     const val PRODUCTION_RECORD = "production-record/{campaignId}"
@@ -163,12 +168,13 @@ object ArisRoutes {
     fun domainDashboard(domainKey: String) = "domain/$domainKey"
     fun campaignDetail(campaignId: String) = "campaign/$campaignId"
     fun campaignSubmissions(campaignId: String) = "campaign/$campaignId/submissions"
-    fun formFill(campaignId: String, templateId: String? = null, mode: String = "fill") =
+    fun formFill(campaignId: String, templateId: String? = null, mode: String = "fill", editId: String? = null) =
         buildString {
             append("form/$campaignId")
             val params = mutableListOf<String>()
             if (templateId != null) params.add("templateId=$templateId")
             if (mode != "fill") params.add("mode=$mode")
+            if (editId != null) params.add("editId=$editId")
             if (params.isNotEmpty()) append("?${params.joinToString("&")}")
         }
     fun livestockCensus(campaignId: String) = "livestock-census/$campaignId"
@@ -189,6 +195,7 @@ object ArisRoutes {
     fun waterStress(campaignId: String) = "water-stress/$campaignId"
     fun photoGallery(submissionId: String) = "photo-gallery/$submissionId"
     fun submissionDetail(submissionId: String) = "submission/$submissionId"
+    fun reviewDetail(serverSubmissionId: String) = "review/$serverSubmissionId"
     fun conflictResolution(submissionId: String) = "conflict/$submissionId"
     fun offlineMap(domainKey: String? = null) =
         if (domainKey != null) "offline-map?domainKey=$domainKey" else "offline-map"
@@ -421,8 +428,9 @@ fun ArisNavGraph(
             ) { _ ->
                 CampaignSubmissionsScreen(
                     onBack = { navController.popBackStack() },
+                    // Server fiches: same detail as the web review page
                     onSubmissionClick = { submissionId ->
-                        navController.navigate(ArisRoutes.submissionDetail(submissionId))
+                        navController.navigate(ArisRoutes.reviewDetail(submissionId))
                     },
                 )
             }
@@ -440,6 +448,11 @@ fun ArisNavGraph(
                         type = NavType.StringType
                         nullable = true
                         defaultValue = "fill"
+                    },
+                    navArgument("editId") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
                     },
                 ),
             ) { backStackEntry ->
@@ -461,6 +474,7 @@ fun ArisNavGraph(
                     onConflictClick = { submissionId ->
                         navController.navigate(ArisRoutes.conflictResolution(submissionId))
                     },
+                    onReviewClick = { serverId -> navController.navigate(ArisRoutes.reviewDetail(serverId)) },
                 )
             }
 
@@ -490,11 +504,26 @@ fun ArisNavGraph(
                 route = ArisRoutes.NOTIFICATIONS,
                 deepLinks = listOf(navDeepLink { uriPattern = "aris://notifications" }),
             ) {
-                NotificationListScreen()
+                NotificationListScreen(onOpenRoute = { route -> navController.navigate(route) })
             }
 
             composable(ArisRoutes.VALIDATION) {
-                ValidationListScreen()
+                ValidationListScreen(
+                    onOpenFiche = { id -> navController.navigate(ArisRoutes.reviewDetail(id)) },
+                )
+            }
+
+            composable(
+                route = ArisRoutes.REVIEW_DETAIL,
+                arguments = listOf(navArgument("submissionId") { type = NavType.StringType }),
+                deepLinks = listOf(navDeepLink { uriPattern = "aris://review/{submissionId}" }),
+            ) {
+                ReviewDetailScreen(
+                    onBack = { navController.popBackStack() },
+                    onCorrect = { campaignId, templateId, serverId ->
+                        navController.navigate(ArisRoutes.formFill(campaignId, templateId, editId = serverId))
+                    },
+                )
             }
 
             composable(ArisRoutes.SETTINGS) {
@@ -1064,9 +1093,13 @@ fun ArisNavGraph(
 }
 
 @Composable
-fun ArisBottomBar(navController: NavHostController) {
+fun ArisBottomBar(
+    navController: NavHostController,
+    reviewBadgeViewModel: ReviewBadgeViewModel = hiltViewModel(),
+) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    val pendingReview by reviewBadgeViewModel.pending.collectAsStateWithLifecycle()
 
     NavigationBar {
         bottomNavItems.forEach { item ->
@@ -1083,7 +1116,13 @@ fun ArisBottomBar(navController: NavHostController) {
                     }
                 },
                 icon = {
-                    Icon(item.icon, contentDescription = stringResource(item.labelRes))
+                    if (item.route == ArisRoutes.VALIDATION && pendingReview > 0) {
+                        BadgedBox(badge = { Badge { Text(if (pendingReview > 99) "99+" else pendingReview.toString()) } }) {
+                            Icon(item.icon, contentDescription = stringResource(item.labelRes))
+                        }
+                    } else {
+                        Icon(item.icon, contentDescription = stringResource(item.labelRes))
+                    }
                 },
                 label = { Text(stringResource(item.labelRes)) },
             )

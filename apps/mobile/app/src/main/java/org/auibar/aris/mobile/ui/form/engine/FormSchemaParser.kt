@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.double
@@ -19,7 +20,8 @@ import org.auibar.aris.mobile.ui.form.model.SelectOption
 
 private const val TAG = "FormSchemaParser"
 
-class FormSchemaParser {
+/** @param language the user's language; labels fall back like the web: language → en → fr → pt → first value. */
+class FormSchemaParser(private val language: String = "en") {
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -183,9 +185,10 @@ class FormSchemaParser {
 
     private fun extractLocalizedString(obj: JsonObject?, fallback: String?): String {
         if (obj == null) return fallback ?: ""
-        return obj["en"]?.jsonPrimitive?.content
-            ?: obj["fr"]?.jsonPrimitive?.content
-            ?: obj.values.firstOrNull()?.jsonPrimitive?.content
+        return listOf(language, "en", "fr", "pt").firstNotNullOfOrNull { lang ->
+            (obj[lang] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+        }
+            ?: obj.values.firstNotNullOfOrNull { (it as? JsonPrimitive)?.content?.takeIf { c -> c.isNotBlank() } }
             ?: fallback ?: ""
     }
 

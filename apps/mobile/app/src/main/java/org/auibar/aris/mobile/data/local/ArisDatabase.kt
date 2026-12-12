@@ -82,7 +82,7 @@ import org.auibar.aris.mobile.data.local.entity.UserDashboardPreferenceEntity
         // New v13 — generic ref data cache for offline form selects
         RefDataCacheEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class ArisDatabase : RoomDatabase() {

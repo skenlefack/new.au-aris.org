@@ -11,6 +11,7 @@ import androidx.room.PrimaryKey
         Index("syncStatus"),
         Index("tenantId"),
         Index("offlineCreatedAt"),
+        Index("serverId"),
     ],
 )
 data class SubmissionEntity(
@@ -31,4 +32,11 @@ data class SubmissionEntity(
     val workflowStatus: String? = null,
     val qualityGateResults: String? = null,
     val domain: String? = null,
-)
+    /** Id given by the server once the fiche is received (POST /collecte/submissions). */
+    val serverId: String? = null,
+    /** Reason the agent gave to send a probable duplicate anyway. */
+    val duplicateReason: String? = null,
+) {
+    /** Idempotency key sent with the fiche: same fiche, same key, however many times it is re-sent. */
+    val clientKey: String get() = id.replace("-", "")
+}

@@ -82,9 +82,8 @@ class NotificationRepositoryTest {
     fun `markAsRead calls DAO and API`() = runTest {
         coEvery { messageApi.markAsRead("n-1") } returns ApiResponse(
             data = NotificationDto(
-                id = "n-1", tenantId = "tenant-ke", recipientId = "user-1",
-                type = "notification", channel = "push",
-                title = "Test", body = "Test", isRead = true,
+                id = "n-1", tenantId = "tenant-ke", userId = "user-1", channel = "IN_APP",
+                subject = "Test", body = "Test",
                 readAt = "2024-01-01T00:00:00Z", createdAt = "2024-01-01T00:00:00Z",
             )
         )
@@ -108,11 +107,15 @@ class NotificationRepositoryTest {
     @Test
     fun `refresh fetches from API and inserts into DAO`() = runTest {
         val dtos = listOf(
+            // Server row: subject (no title), kind and link in metadata, unread = readAt null
             NotificationDto(
-                id = "n-1", tenantId = "tenant-ke", recipientId = "user-1",
-                type = "outbreak_alert", channel = "push",
-                title = "FMD Alert", body = "New outbreak",
-                isRead = false, createdAt = "2024-06-15T10:00:00Z",
+                id = "n-1", tenantId = "tenant-ke", userId = "user-1", channel = "IN_APP",
+                subject = "Fiche returned", body = "Reason: GPS missing",
+                metadata = kotlinx.serialization.json.JsonObject(mapOf(
+                    "kind" to kotlinx.serialization.json.JsonPrimitive("SUBMISSION_DECISION"),
+                    "link" to kotlinx.serialization.json.JsonPrimitive("/collecte/submissions/abc/review"),
+                )),
+                createdAt = "2024-06-15T10:00:00Z",
             ),
         )
         coEvery { messageApi.getNotifications(any(), any()) } returns ApiResponse(data = dtos)
@@ -120,7 +123,12 @@ class NotificationRepositoryTest {
         val result = repository.refresh()
 
         assertTrue(result.isSuccess)
-        coVerify { notificationDao.insertAll(match { it.size == 1 && it[0].id == "n-1" }) }
+        coVerify {
+            notificationDao.insertAll(match {
+                it.size == 1 && it[0].id == "n-1" && it[0].title == "Fiche returned" && !it[0].isRead &&
+                    it[0].type == "SUBMISSION_DECISION" && it[0].link == "/collecte/submissions/abc/review"
+            })
+        }
     }
 
     @Test

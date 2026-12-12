@@ -20,7 +20,7 @@ class MessageApi @Inject constructor(
         return client.get("/api/v1/messages") {
             parameter("page", page)
             parameter("limit", limit)
-            parameter("channel", "push,in_app")
+            // No channel: the server returns the in-app inbox, as for the web bell
         }.body()
     }
 

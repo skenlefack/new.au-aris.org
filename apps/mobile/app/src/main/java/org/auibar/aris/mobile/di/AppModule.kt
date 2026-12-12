@@ -6,14 +6,10 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import org.auibar.aris.mobile.data.local.dao.CampaignDao
 import org.auibar.aris.mobile.data.local.dao.CampaignTargetDao
-import org.auibar.aris.mobile.data.local.dao.DiseaseDao
 import org.auibar.aris.mobile.data.local.dao.FormTemplateDao
-import org.auibar.aris.mobile.data.local.dao.FormTemplateTargetDao
-import org.auibar.aris.mobile.data.local.dao.GeoDao
 import org.auibar.aris.mobile.data.local.dao.GpsTrackDao
 import org.auibar.aris.mobile.data.local.dao.NotificationDao
 import org.auibar.aris.mobile.data.local.dao.PhotoDao
-import org.auibar.aris.mobile.data.local.dao.SpeciesDao
 import org.auibar.aris.mobile.data.local.dao.SubmissionDao
 import org.auibar.aris.mobile.data.cache.CachePolicy
 import org.auibar.aris.mobile.data.local.dao.KnowledgeDao
@@ -22,6 +18,8 @@ import org.auibar.aris.mobile.data.remote.api.AuthApi
 import org.auibar.aris.mobile.data.remote.api.CampaignApi
 import org.auibar.aris.mobile.data.remote.api.KnowledgeApi
 import org.auibar.aris.mobile.data.remote.api.MessageApi
+import org.auibar.aris.mobile.data.remote.api.DriveApi
+import org.auibar.aris.mobile.data.remote.api.SubmissionApi
 import org.auibar.aris.mobile.data.remote.api.SyncApi
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -78,21 +76,11 @@ object AppModule {
     @Provides
     @Singleton
     fun provideSyncRepository(
-        syncApi: SyncApi,
+        submissionApi: SubmissionApi,
         submissionDao: SubmissionDao,
-        campaignDao: CampaignDao,
-        campaignTargetDao: CampaignTargetDao,
-        formTemplateDao: FormTemplateDao,
-        formTemplateTargetDao: FormTemplateTargetDao,
-        speciesDao: SpeciesDao,
-        diseaseDao: DiseaseDao,
-        geoDao: GeoDao,
         tokenManager: TokenManager,
-    ): SyncRepository = SyncRepository(
-        syncApi, submissionDao, campaignDao, campaignTargetDao,
-        formTemplateDao, formTemplateTargetDao,
-        speciesDao, diseaseDao, geoDao, tokenManager,
-    )
+        driveApi: DriveApi,
+    ): SyncRepository = SyncRepository(submissionApi, submissionDao, tokenManager, driveApi)
 
     @Provides
     @Singleton

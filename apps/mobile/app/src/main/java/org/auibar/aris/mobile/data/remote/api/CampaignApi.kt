@@ -60,7 +60,21 @@ private data class WorkflowCampaignDto(
     val endDate: String? = null,
     val targetSubmissions: Int? = null,
     val tenantId: String? = null,
+    val ownerId: String? = null,
+    val formTemplateId: String? = null,
+    val formTemplateIds: List<String> = emptyList(),
+    val targetCountries: JsonElement? = null,
+    val targets: List<org.auibar.aris.mobile.data.remote.dto.TargetDto>? = null,
+    val progress: org.auibar.aris.mobile.data.remote.dto.CampaignProgressDto? = null,
+    val updatedAt: String? = null,
 ) {
+    /** Forms of the campaign, primary first (same order as the web campaign page). */
+    fun templateIdList(): List<String> =
+        (listOfNotNull(formTemplateId) + formTemplateIds).filter { it.isNotBlank() }.distinct()
+
+    fun targetCountryList(): List<String> =
+        (targetCountries as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: emptyList()
+
     /** Extract localized name, preferring EN then FR. */
     fun nameString(): String {
         if (name == null) return code ?: ""
@@ -89,37 +103,78 @@ private data class WorkflowCampaignDto(
 
     fun toCampaignDto(): CampaignDto = CampaignDto(
         id = id,
-        tenantId = tenantId ?: "",
+        tenantId = tenantId ?: ownerId ?: "",
         name = nameString(),
         domain = domain ?: "",
-        templateId = "",
+        templateId = templateIdList().firstOrNull() ?: "",
+        templateIds = templateIdList(),
+        targetCountries = targetCountryList(),
         startDate = startDate ?: "",
         endDate = endDate ?: "",
         status = status,
         description = descriptionString(),
         targetSubmissions = targetSubmissions,
+        targets = targets,
+        updatedAt = updatedAt,
+    )
+
+    fun toDetailDto(): CampaignDetailDto = CampaignDetailDto(
+        id = id,
+        tenantId = tenantId ?: ownerId ?: "",
+        name = nameString(),
+        domain = domain ?: "",
+        templateId = templateIdList().firstOrNull(),
+        templateIds = templateIdList(),
+        targetCountries = targetCountryList(),
+        startDate = startDate ?: "",
+        endDate = endDate ?: "",
+        status = status,
+        description = descriptionString(),
+        targetSubmissions = targetSubmissions,
+        targets = targets,
+        progress = progress,
     )
 }
 
 class CampaignApi @Inject constructor(
     private val client: HttpClient,
 ) {
-    suspend fun getActiveCampaigns(): ApiResponse<List<CampaignDto>> {
-        return client.get("/api/v1/collecte/campaigns?status=ACTIVE").body()
+    companion object {
+        /** Server MAX_LIMIT for /workflow/campaigns. */
+        private const val PAGE_SIZE = 100
     }
 
-    /** Safe variant that handles error responses without crashing. */
-    suspend fun getActiveCampaignsSafe(): List<CampaignDto> {
-        return try {
-            val response = client.get("/api/v1/collecte/campaigns") {
+    /**
+     * Active collection campaigns visible to the user — the list the web /collecte page shows
+     * (GET /api/v1/workflow/campaigns, table collection_campaigns). Throws on HTTP/network error
+     * so callers never mistake an outage for "no campaigns".
+     */
+    suspend fun getActiveCampaigns(): List<CampaignDto> {
+        val all = mutableListOf<CampaignDto>()
+        var page = 1
+        while (true) {
+            val response = client.get("/api/v1/workflow/campaigns") {
                 parameter("status", "ACTIVE")
+                parameter("page", page)
+                parameter("limit", PAGE_SIZE)
             }
             if (response.status.value !in 200..299) {
-                Log.w(TAG, "getActiveCampaignsSafe → HTTP ${response.status.value}")
-                return emptyList()
+                throw IllegalStateException("Campaign list → HTTP ${response.status.value}")
             }
-            val body: SafeApiResponse<List<CampaignDto>> = response.body()
-            body.data ?: emptyList()
+            val body: SafeApiResponse<List<WorkflowCampaignDto>> = response.body()
+            val items = body.data.orEmpty()
+            all += items.map { it.toCampaignDto() }
+            val total = body.meta?.total ?: all.size
+            if (items.size < PAGE_SIZE || all.size >= total) break
+            page++
+        }
+        return all
+    }
+
+    /** Safe variant: empty list on error. */
+    suspend fun getActiveCampaignsSafe(): List<CampaignDto> {
+        return try {
+            getActiveCampaigns()
         } catch (e: Exception) {
             Log.w(TAG, "getActiveCampaignsSafe failed: ${e.message}")
             emptyList()
@@ -215,43 +270,24 @@ class CampaignApi @Inject constructor(
         }
     }
 
-    suspend fun getCampaignDetail(campaignId: String): ApiResponse<CampaignDetailDto> {
-        return client.get("/api/v1/collecte/campaigns/$campaignId").body()
+    /** Campaign detail as the web campaign page loads it (GET /api/v1/workflow/campaigns/:id). */
+    suspend fun getCampaignDetail(campaignId: String): CampaignDetailDto {
+        val response = client.get("/api/v1/workflow/campaigns/$campaignId")
+        if (response.status.value !in 200..299) {
+            throw IllegalStateException("Campaign $campaignId → HTTP ${response.status.value}")
+        }
+        val body: SafeApiResponse<WorkflowCampaignDto> = response.body()
+        return body.data?.toDetailDto() ?: throw IllegalStateException("Campaign $campaignId: empty response")
     }
 
-    /** Safe campaign detail — tries collecte then workflow. */
+    /** Safe campaign detail: null on error. */
     suspend fun getCampaignDetailSafe(campaignId: String): CampaignDetailDto? {
-        // Try collecte first
-        try {
-            val response = client.get("/api/v1/collecte/campaigns/$campaignId")
-            if (response.status.value in 200..299) {
-                val body: SafeApiResponse<CampaignDetailDto> = response.body()
-                if (body.data != null) return body.data
-            }
-        } catch (_: Exception) {}
-
-        // Try workflow
-        try {
-            val response = client.get("/api/v1/workflow/campaigns/$campaignId")
-            if (response.status.value in 200..299) {
-                val body: SafeApiResponse<WorkflowCampaignDto> = response.body()
-                val wf = body.data ?: return null
-                return CampaignDetailDto(
-                    id = wf.id,
-                    tenantId = wf.tenantId ?: "",
-                    name = wf.nameString(),
-                    domain = wf.domain ?: "",
-                    templateIds = emptyList(),
-                    startDate = wf.startDate ?: "",
-                    endDate = wf.endDate ?: "",
-                    status = wf.status,
-                    description = wf.descriptionString(),
-                    targetSubmissions = wf.targetSubmissions,
-                )
-            }
-        } catch (_: Exception) {}
-
-        return null
+        return try {
+            getCampaignDetail(campaignId)
+        } catch (e: Exception) {
+            Log.w(TAG, "getCampaignDetailSafe $campaignId failed: ${e.message}")
+            null
+        }
     }
 
     suspend fun getFormTemplate(templateId: String): FormTemplateDto? {
@@ -358,6 +394,19 @@ class CampaignApi @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "Geo API failed: ${e.message}")
             emptyList()
+        }
+    }
+
+    /** One geo unit by id (GET /api/v1/master-data/geo/:id), as the web review page resolves admin levels. */
+    suspend fun getGeoUnit(id: String): RefDataSelectItem? {
+        return try {
+            val response = client.get("/api/v1/master-data/geo/$id")
+            if (response.status.value !in 200..299) return null
+            val body: SafeApiResponse<RefDataSelectItem> = response.body()
+            body.data
+        } catch (e: Exception) {
+            Log.w(TAG, "Geo unit $id failed: ${e.message}")
+            null
         }
     }
 

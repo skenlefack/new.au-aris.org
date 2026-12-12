@@ -21,6 +21,7 @@ data class Submission(
     val workflowStatus: String? = null,
     val qualityGateResults: String? = null,
     val domain: String? = null,
+    val serverId: String? = null,
 )
 
 class SubmissionRepository @Inject constructor(
@@ -135,6 +136,21 @@ class SubmissionRepository @Inject constructor(
         submissionDao.delete(submissionId)
     }
 
+    /** Probable duplicate the agent wants to send anyway (same rule as the web: reason ≥ 5 chars). */
+    suspend fun confirmDuplicate(submissionId: String, reason: String): Boolean {
+        val trimmed = reason.trim()
+        if (trimmed.length < 5) return false
+        return submissionDao.confirmDuplicate(submissionId, trimmed.take(500)) > 0
+    }
+
+    suspend fun retryFailed(submissionId: String): Boolean = submissionDao.retryFailed(submissionId) > 0
+
+    /** Only fiches the server never received can be deleted from the phone. */
+    suspend fun deleteUnsent(submissionId: String) {
+        val s = submissionDao.getById(submissionId) ?: return
+        if (s.serverId == null && s.syncStatus != "SYNCED") submissionDao.delete(submissionId)
+    }
+
     private fun SubmissionEntity.toDomain() = Submission(
         id = id,
         campaignId = campaignId,
@@ -150,5 +166,6 @@ class SubmissionRepository @Inject constructor(
         workflowStatus = workflowStatus,
         qualityGateResults = qualityGateResults,
         domain = domain,
+        serverId = serverId,
     )
 }

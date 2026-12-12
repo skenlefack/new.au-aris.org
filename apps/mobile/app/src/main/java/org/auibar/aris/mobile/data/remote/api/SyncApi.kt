@@ -5,17 +5,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
-import io.ktor.http.ContentType
-import io.ktor.http.contentType
 import org.auibar.aris.mobile.data.remote.dto.SafeApiResponse
 import org.auibar.aris.mobile.data.remote.dto.DiseaseDto
 import org.auibar.aris.mobile.data.remote.dto.GeoDto
 import org.auibar.aris.mobile.data.remote.dto.SpeciesDto
-import org.auibar.aris.mobile.data.remote.dto.SyncRequest
-import org.auibar.aris.mobile.data.remote.dto.SyncResponse
 import javax.inject.Inject
 
 class SyncApi @Inject constructor(
@@ -25,13 +19,6 @@ class SyncApi @Inject constructor(
         private const val TAG = "SyncApi"
         /** Backend MAX_LIMIT is 100, so we paginate with that page size. */
         private const val PAGE_SIZE = 100
-    }
-
-    suspend fun sync(request: SyncRequest): SafeApiResponse<SyncResponse> {
-        return client.post("/api/v1/collecte/sync") {
-            contentType(ContentType.Application.Json)
-            setBody(request)
-        }.body()
     }
 
     /** Fetch ALL species by paginating through the backend (MAX_LIMIT=100). */

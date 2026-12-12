@@ -50,6 +50,8 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationListScreen(
+    /** Opens the screen the notification points to (its fiche, the validation queue). */
+    onOpenRoute: (String) -> Unit = {},
     viewModel: NotificationListViewModel = hiltViewModel(),
 ) {
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
@@ -117,7 +119,10 @@ fun NotificationListScreen(
                     items(notifications, key = { it.id }) { notification ->
                         NotificationCard(
                             notification = notification,
-                            onClick = { viewModel.markAsRead(notification.id) },
+                            onClick = {
+                                viewModel.markAsRead(notification.id)
+                                NotificationLinks.toRoute(notification.link)?.let(onOpenRoute)
+                            },
                         )
                     }
                 }

@@ -14,8 +14,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.serializer
+import org.auibar.aris.mobile.data.cache.AdminLevelStore
+import org.auibar.aris.mobile.data.cache.effectiveFormId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -29,24 +29,27 @@ import org.auibar.aris.mobile.data.local.entity.RefDataCacheEntity
 import org.auibar.aris.mobile.data.local.dao.SpeciesDao
 import org.auibar.aris.mobile.data.local.entity.FormTemplateEntity
 import org.auibar.aris.mobile.data.remote.api.CampaignApi
+import org.auibar.aris.mobile.data.remote.api.SubmissionApi
+import org.auibar.aris.mobile.data.remote.api.ValidationApi
 import org.auibar.aris.mobile.data.repository.CampaignRepository
 import org.auibar.aris.mobile.data.repository.FormTemplateRepository
 import org.auibar.aris.mobile.data.repository.SubmissionRepository
 import org.auibar.aris.mobile.ui.form.engine.AdminFieldView
 import org.auibar.aris.mobile.ui.form.engine.AdminLevelConfig
 import org.auibar.aris.mobile.ui.form.engine.AdminLocation
+import org.auibar.aris.mobile.ui.form.engine.FormDataEncoder
 import org.auibar.aris.mobile.ui.form.engine.FormSchemaParser
 import org.auibar.aris.mobile.ui.form.engine.FormValidator
 import org.auibar.aris.mobile.ui.form.model.FormField
 import org.auibar.aris.mobile.ui.form.model.FormFieldType
 import org.auibar.aris.mobile.ui.form.model.SelectOption
 import org.auibar.aris.mobile.util.TokenManager
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 
 private const val TAG = "FormFillVM"
 private const val ADMIN_API_TIMEOUT_MS = 6_000L
-private val adminJson = Json { ignoreUnknownKeys = true }
 
 data class FormFillUiState(
     val isLoading: Boolean = true,
@@ -70,6 +73,11 @@ data class FormFillUiState(
     val gpsAccuracy: Float? = null,
     val photoUri: String? = null,
     val submissionId: String = UUID.randomUUID().toString(),
+    /** Correcting a fiche already on the server (returned/rejected): sent with PATCH /data, not queued. */
+    val isEdit: Boolean = false,
+    val isSending: Boolean = false,
+    /** The agent entered something not yet saved: leaving asks first. */
+    val hasUnsavedAnswers: Boolean = false,
 )
 
 sealed class FormEvent {
@@ -91,11 +99,20 @@ class FormFillViewModel @Inject constructor(
     private val geoDao: GeoDao,
     private val refDataCacheDao: RefDataCacheDao,
     private val tokenManager: TokenManager,
+    private val submissionApi: SubmissionApi,
+    private val validationApi: ValidationApi,
 ) : ViewModel() {
 
     private val campaignId: String = savedStateHandle["campaignId"] ?: ""
     private val overrideTemplateId: String? = savedStateHandle["templateId"]
-    private val parser = FormSchemaParser()
+
+    /** Server id of the fiche being corrected (web /collecte/submissions/:id/edit). */
+    private val editId: String? = savedStateHandle.get<String>("editId")?.takeIf { it.isNotBlank() }
+
+    /** The fiche as the server has it: answers this form does not show are sent back untouched. */
+    private var editOriginal: JsonObject? = null
+    private var editInitialValues: Map<String, String> = emptyMap()
+    private val parser = FormSchemaParser(tokenManager.language)
     private val validator = FormValidator()
 
     private val _uiState = MutableStateFlow(FormFillUiState())
@@ -105,15 +122,23 @@ class FormFillViewModel @Inject constructor(
     val events = _events.asSharedFlow()
 
     init {
+        _uiState.value = _uiState.value.copy(isEdit = editId != null)
         loadForm()
     }
 
     private fun loadForm() {
         viewModelScope.launch {
             try {
-                val campaign = campaignRepository.getById(campaignId)
-                    ?: throw IllegalStateException("Campaign not found")
-                val templateId = overrideTemplateId ?: campaign.templateId
+                // Correction: the fiche comes from the server (its campaign may no longer be in the local list)
+                val editing = editId?.let { validationApi.getSubmission(it) }
+                editOriginal = editing?.data
+                val campaign = if (editing == null) {
+                    campaignRepository.getById(campaignId) ?: throw IllegalStateException("Campaign not found")
+                } else {
+                    null
+                }
+                val campaignName = campaign?.name ?: editing?.campaignLabel(tokenManager.language).orEmpty()
+                val templateId = overrideTemplateId ?: campaign?.templateId ?: editing?.templateId.orEmpty()
 
                 // Try effective form (base + extensions) first, then base template
                 var template: org.auibar.aris.mobile.data.repository.FormTemplate? = null
@@ -121,24 +146,28 @@ class FormFillViewModel @Inject constructor(
                 // 1. Try effective form (campaign + tenant-scoped extensions)
                 val tenantId = tokenManager.tenantId
                 if (tenantId != null && campaignId.isNotBlank() && templateId.isNotBlank()) {
-                    val effectiveDto = campaignApi.getEffectiveForm(campaignId, templateId, tenantId)
+                    val effectiveId = effectiveFormId(templateId, campaignId)
+                    // Weak signal in the field: don't keep the agent waiting, the saved copy is used instead
+                    val effectiveDto = withTimeoutOrNull(ADMIN_API_TIMEOUT_MS) {
+                        campaignApi.getEffectiveForm(campaignId, templateId, tenantId)
+                    }
                     if (effectiveDto != null) {
-                        val effectiveId = "${templateId}_eff_${campaignId}"
                         formTemplateDao.upsertAll(listOf(FormTemplateEntity(
                             id = effectiveId, name = effectiveDto.name, domain = effectiveDto.domain,
                             schema = effectiveDto.schema, uiSchema = effectiveDto.uiSchema,
                             version = effectiveDto.version, syncedAt = System.currentTimeMillis(),
                         )))
-                        template = formTemplateRepository.getById(effectiveId)
                         Log.d(TAG, "Using effective form: $effectiveId")
                     }
+                    // Offline: the country's form as saved on the last open or campaign refresh
+                    template = formTemplateRepository.getById(effectiveId)
                 }
 
                 // 2. Fallback: try local base template, then fetch from API
                 if (template == null) {
                     template = formTemplateRepository.getById(templateId)
                     if (template == null && templateId.isNotBlank()) {
-                        val dto = campaignApi.getFormTemplate(templateId)
+                        val dto = withTimeoutOrNull(ADMIN_API_TIMEOUT_MS) { campaignApi.getFormTemplate(templateId) }
                         if (dto != null) {
                             formTemplateDao.upsertAll(listOf(FormTemplateEntity(
                                 id = dto.id, name = dto.name, domain = dto.domain,
@@ -186,7 +215,7 @@ class FormFillViewModel @Inject constructor(
 
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    campaignName = campaign.name,
+                    campaignName = campaignName,
                     templateId = template.id,
                     templateName = template.name,
                     fields = fields,
@@ -195,6 +224,7 @@ class FormFillViewModel @Inject constructor(
                     countryOptions = countries,
                     masterDataOptions = masterDataOptions,
                 )
+                editing?.data?.let { prefill(it, fields) }
             } catch (e: Exception) {
                 Log.w(TAG, "loadForm failed: ${e.message}")
                 _uiState.value = _uiState.value.copy(isLoading = false)
@@ -210,7 +240,7 @@ class FormFillViewModel @Inject constructor(
             viewModelScope.async {
                 // Try API first
                 try {
-                    val items = campaignApi.getRefDataForSelect(type)
+                    val items = withTimeoutOrNull(ADMIN_API_TIMEOUT_MS) { campaignApi.getRefDataForSelect(type) }.orEmpty()
                     if (items.isNotEmpty()) {
                         val options = items.map { item ->
                             SelectOption(value = item.id, label = item.displayLabel())
@@ -268,6 +298,7 @@ class FormFillViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(
             values = newValues,
             errors = _uiState.value.errors - key,
+            hasUnsavedAnswers = true,
         )
 
         // Cascading admin location: "<fieldKey>.level_<n>"
@@ -309,25 +340,12 @@ class FormFillViewModel @Inject constructor(
     /** Admin levels of a country: API (cached to Room), Room when offline. */
     private suspend fun loadAdminLevels(countryCode: String) {
         if (_uiState.value.adminLevelsByCountry.containsKey(countryCode)) return
-        val cacheType = "admin-levels:$countryCode"
-        val namesSerializer = MapSerializer(String.serializer(), String.serializer())
         val remote = withTimeoutOrNull(ADMIN_API_TIMEOUT_MS) { campaignApi.getAdminLevels(countryCode) }
         val levels = if (remote != null) {
-            refDataCacheDao.deleteByType(cacheType)
-            refDataCacheDao.upsertAll(remote.map { l ->
-                RefDataCacheEntity(
-                    type = cacheType, itemId = l.level.toString(),
-                    label = adminJson.encodeToString(namesSerializer, l.names),
-                    parentId = if (l.isActive) "active" else "inactive", sortOrder = l.level,
-                )
-            })
+            AdminLevelStore.save(refDataCacheDao, countryCode, remote)
             remote
         } else {
-            refDataCacheDao.getByType(cacheType).mapNotNull { c ->
-                val level = c.itemId.toIntOrNull() ?: return@mapNotNull null
-                val names = try { adminJson.decodeFromString(namesSerializer, c.label) } catch (_: Exception) { emptyMap() }
-                AdminLevelConfig(level, names, isActive = c.parentId != "inactive")
-            }.takeIf { it.isNotEmpty() }
+            AdminLevelStore.load(refDataCacheDao, countryCode)
         }
         Log.d(TAG, "Admin levels $countryCode: ${levels?.size ?: "unknown"} (remote=${remote != null})")
         // Unknown (offline and never cached): keep the form's levels; not remembered so it is retried
@@ -388,16 +406,23 @@ class FormFillViewModel @Inject constructor(
         return emptyList()
     }
 
-    fun onLocationCaptured(lat: Double, lng: Double, accuracy: Float) {
+    /** GPS point of one geo-point field (web: { lat, lng } under the field code); also the fiche's GPS. */
+    fun onLocationCaptured(fieldKey: String, lat: Double, lng: Double, accuracy: Float) {
         val newValues = _uiState.value.values.toMutableMap()
-        newValues["_location"] = "%.6f, %.6f".format(lat, lng)
-        _uiState.value = _uiState.value.copy(values = newValues, gpsLat = lat, gpsLng = lng, gpsAccuracy = accuracy)
+        newValues[fieldKey] = String.format(Locale.US, "%.6f, %.6f", lat, lng)
+        _uiState.value = _uiState.value.copy(
+            values = newValues,
+            errors = _uiState.value.errors - fieldKey,
+            gpsLat = lat, gpsLng = lng, gpsAccuracy = accuracy,
+            hasUnsavedAnswers = true,
+        )
     }
 
-    fun onPhotoCaptured(uri: String) {
+    /** Photo kept on the phone until the fiche is sent; it is uploaded to the drive just before. */
+    fun onPhotoCaptured(fieldKey: String, localPath: String) {
         val newValues = _uiState.value.values.toMutableMap()
-        newValues["_photo"] = uri
-        _uiState.value = _uiState.value.copy(values = newValues, photoUri = uri)
+        newValues[fieldKey] = FormDataEncoder.LOCAL_FILE_PREFIX + localPath
+        _uiState.value = _uiState.value.copy(values = newValues, errors = _uiState.value.errors - fieldKey, photoUri = localPath, hasUnsavedAnswers = true)
     }
 
     fun saveDraft() {
@@ -409,6 +434,7 @@ class FormFillViewModel @Inject constructor(
                 data = buildDataJson(state),
                 gpsLat = state.gpsLat, gpsLng = state.gpsLng, gpsAccuracy = state.gpsAccuracy,
             )
+            _uiState.value = _uiState.value.copy(hasUnsavedAnswers = false)
             _events.emit(FormEvent.DraftSaved)
         }
     }
@@ -421,6 +447,10 @@ class FormFillViewModel @Inject constructor(
                 _uiState.value = state.copy(errors = validationErrors.associate { it.field to it.message })
                 return@launch
             }
+            if (editId != null) {
+                sendCorrection(editId, state)
+                return@launch
+            }
             submissionRepository.submitForm(
                 id = state.submissionId, tenantId = tokenManager.tenantId ?: "",
                 campaignId = campaignId, templateId = state.templateId,
@@ -431,6 +461,56 @@ class FormFillViewModel @Inject constructor(
         }
     }
 
+    /** Server data → form values (admin-location objects become "<key>.level_<n>"), then reload the cascades. */
+    private suspend fun prefill(data: JsonObject, fields: List<FormField>) {
+        val adminKeys = fields.filter { it.type == FormFieldType.ADMIN_CASCADER }.map { it.key }.toSet()
+        val fieldsByKey = fields.associateBy { it.key }
+        val values = mutableMapOf<String, String>()
+        data.forEach { (k, v) ->
+            if (k.startsWith("__")) return@forEach
+            if (k in adminKeys && v is JsonObject) {
+                v.forEach { (lk, lv) ->
+                    val level = lk.removePrefix("level_").toIntOrNull() ?: return@forEach
+                    (lv as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.let { values[AdminLocation.key(k, level)] = it }
+                }
+            } else {
+                values[k] = FormDataEncoder.decode(fieldsByKey[k], v)
+            }
+        }
+        _uiState.value = _uiState.value.copy(values = _uiState.value.values + values)
+        editInitialValues = _uiState.value.values
+
+        // Options of each admin level depend on the level above: load them top-down without clearing
+        fields.filter { it.type == FormFieldType.ADMIN_CASCADER }.forEach { field ->
+            val country = values[AdminLocation.key(field.key, 0)] ?: return@forEach
+            loadAdminLevels(country)
+            val countryId = countryIdByCode[country]
+            var parentId = countryId ?: return@forEach
+            for (level in adminFieldView(field).levels.filter { it > 0 }) {
+                val children = loadGeoChildren(parentId, level, countryId)
+                _uiState.value = _uiState.value.copy(
+                    adminOptions = _uiState.value.adminOptions + (AdminLocation.key(field.key, level) to children),
+                )
+                parentId = values[AdminLocation.key(field.key, level)] ?: break
+            }
+        }
+    }
+
+    /**
+     * Web edit page: PATCH /data with the whole fiche. Only answers the agent changed replace the server's,
+     * so data this form does not show (extension fields, zone_id, __meta_*) is kept.
+     */
+    private suspend fun sendCorrection(serverId: String, state: FormFillUiState) {
+        _uiState.value = state.copy(isSending = true)
+        val edited = Json.parseToJsonElement(buildDataJson(state)) as JsonObject
+        val merged = mergeCorrection(editOriginal ?: JsonObject(emptyMap()), edited, editInitialValues, state.values)
+        submissionApi.updateData(serverId, merged).fold(
+            onSuccess = { _events.emit(FormEvent.Submitted) },
+            onFailure = { e -> _events.emit(FormEvent.Error(e.message ?: "Failed to send the correction")) },
+        )
+        _uiState.value = _uiState.value.copy(isSending = false)
+    }
+
     /**
      * Flat values as strings; each admin-location field as `{ level_0: "BI", level_1: "<uuid>", ... }`
      * (same shape as the web), limited to the levels shown for the selected country.
@@ -438,13 +518,33 @@ class FormFillViewModel @Inject constructor(
     private fun buildDataJson(state: FormFillUiState): String {
         val adminFields = state.fields.filter { it.type == FormFieldType.ADMIN_CASCADER }
         val adminKeys = adminFields.map { it.key }.toSet()
+        val fieldsByKey = state.fields.associateBy { it.key }
         val entries = mutableMapOf<String, JsonElement>()
         state.values.forEach { (k, v) ->
-            if (!k.startsWith("_") && AdminLocation.parseKey(k)?.first !in adminKeys) entries[k] = JsonPrimitive(v)
+            if (!k.startsWith("_") && AdminLocation.parseKey(k)?.first !in adminKeys) {
+                FormDataEncoder.encode(fieldsByKey[k], v)?.let { entries[k] = it }
+            }
         }
         adminFields.forEach { f ->
             AdminLocation.toJson(f.key, state.values, adminFieldView(f, state).levels)?.let { entries[f.key] = it }
         }
         return JsonObject(entries).toString()
     }
+}
+
+/**
+ * Fiche sent back after a correction: the server copy, with only the answers the agent changed replaced
+ * (an admin-location field counts as changed when any of its levels changed).
+ */
+internal fun mergeCorrection(
+    original: JsonObject,
+    edited: JsonObject,
+    initialValues: Map<String, String>,
+    currentValues: Map<String, String>,
+): JsonObject {
+    val changedFields = (currentValues.keys + initialValues.keys)
+        .filter { currentValues[it] != initialValues[it] }
+        .map { AdminLocation.parseKey(it)?.first ?: it }
+        .toSet()
+    return JsonObject(original + edited.filterKeys { it in changedFields })
 }

@@ -3,11 +3,16 @@ package org.auibar.aris.mobile.data.cache
 import android.util.Log
 import org.auibar.aris.mobile.data.local.dao.CampaignDao
 import org.auibar.aris.mobile.data.local.dao.FormTemplateDao
+import org.auibar.aris.mobile.data.local.dao.RefDataCacheDao
 import org.auibar.aris.mobile.data.local.entity.FormTemplateEntity
 import org.auibar.aris.mobile.data.remote.api.CampaignApi
 import org.auibar.aris.mobile.data.repository.toEntity
+import org.auibar.aris.mobile.util.TokenManager
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** Room id of a campaign's form as the agent's country fills it (base form + published extension). */
+fun effectiveFormId(templateId: String, campaignId: String) = "${templateId}_eff_${campaignId}"
 
 @Singleton
 class CampaignRefresher @Inject constructor(
@@ -16,6 +21,8 @@ class CampaignRefresher @Inject constructor(
     private val formTemplateDao: FormTemplateDao,
     private val cachePolicy: CachePolicy,
     private val masterDataRefresher: MasterDataRefresher,
+    private val tokenManager: TokenManager,
+    private val refDataCacheDao: RefDataCacheDao,
 ) {
     companion object {
         private const val TAG = "CampaignRefresher"
@@ -87,8 +94,47 @@ class CampaignRefresher @Inject constructor(
             if (missing.isNotEmpty()) {
                 Log.d(TAG, "Pre-cached ${missing.size} missing templates")
             }
+            prefetchEffectiveForms(campaigns.map { it.id to it.templateId })
+            // The lists these forms select from (breeds, age groups...) must be on the phone before going offline
+            masterDataRefresher.refreshAllRefData()
         } catch (e: Exception) {
             Log.w(TAG, "Template pre-cache failed", e)
+        }
+    }
+
+    /**
+     * The form screen opens the country's version of each campaign form (base + extension); save it
+     * now so a form never opened with network still opens in the field.
+     */
+    private suspend fun prefetchEffectiveForms(campaignTemplates: List<Pair<String, String>>) {
+        val tenantId = tokenManager.tenantId ?: return
+        var saved = 0
+        for ((campaignId, templateId) in campaignTemplates) {
+            if (templateId.isBlank()) continue
+            val dto = campaignApi.getEffectiveForm(campaignId, templateId, tenantId) ?: continue
+            formTemplateDao.upsertAll(
+                listOf(
+                    FormTemplateEntity(
+                        id = effectiveFormId(templateId, campaignId),
+                        name = dto.name,
+                        domain = dto.domain,
+                        schema = dto.schema,
+                        uiSchema = dto.uiSchema,
+                        version = dto.version,
+                        syncedAt = System.currentTimeMillis(),
+                    )
+                )
+            )
+            saved++
+        }
+        Log.d(TAG, "Effective forms saved for offline: $saved/${campaignTemplates.size}")
+    }
+
+    /** Level names of the campaigns' countries (Province, Commune...), for the admin-location field offline. */
+    private suspend fun saveAdminLevels(countryCodes: List<String>) {
+        for (code in countryCodes.map { it.uppercase() }) {
+            val levels = campaignApi.getAdminLevels(code) ?: continue
+            if (levels.isNotEmpty()) AdminLevelStore.save(refDataCacheDao, code, levels)
         }
     }
 
@@ -98,6 +144,7 @@ class CampaignRefresher @Inject constructor(
             val now = System.currentTimeMillis()
             val entities = response.map { it.toEntity(now) }
             campaignDao.upsertAll(entities)
+            saveAdminLevels(response.flatMap { it.targetCountries }.distinct())
             cachePolicy.markRefreshed(CachePolicy.KEY_CAMPAIGNS)
             Log.d(TAG, "Campaigns refreshed: ${entities.size} items")
         } catch (e: Exception) {
