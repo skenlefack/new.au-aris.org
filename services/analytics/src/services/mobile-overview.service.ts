@@ -14,6 +14,14 @@ import type { RedisClient } from './redis-client';
 const CACHE_TTL = 120; // 2 minutes
 const MV = 'analytics.mv_campaign_stats';
 
+/**
+ * ARIS 3 history bulk-loaded as submissions (757K animal health rows + livestock): not field
+ * collection, so kept out of every live figure (it feeds the historical health block instead).
+ */
+const HISTORICAL_CAMPAIGN_IDS = ['805e4141-dc1c-4f82-b7e0-686c1efacee9', '35ddef54-7df3-4c2d-ae52-cf84febcd8c4'];
+const isHistorical = (alias: string) => `(${alias}.id = ANY('{${HISTORICAL_CAMPAIGN_IDS.join(',')}}'::uuid[])
+  OR ${alias}.name::text ILIKE '%historique%' OR ${alias}.name::text ILIKE '%historical%')`;
+
 export type ScopeLevel = 'CONTINENTAL' | 'REC' | 'MEMBER_STATE';
 
 export interface OverviewScope {
@@ -158,7 +166,8 @@ export class MobileOverviewService {
     ids: string[] | null,
   ): Promise<Omit<MobileOverview, 'me' | 'scope'>> {
     const codes = scope.level === 'CONTINENTAL' ? null : scope.countryCodes;
-    const inScope = `($1::uuid[] IS NULL OR s.tenant_id = ANY($1::uuid[])) AND s.status <> 'DRAFT'`;
+    const inScope = `($1::uuid[] IS NULL OR s.tenant_id = ANY($1::uuid[])) AND s.status <> 'DRAFT'
+      AND NOT EXISTS (SELECT 1 FROM public.collection_campaigns hc WHERE hc.id = s.campaign_id AND ${isHistorical('hc')})`;
 
     const [kpiRes, weeklyRes, campaignRes, coverageRes, recentRes, healthRes, diseaseRes, yearlyRes] =
       await Promise.allSettled([
@@ -173,7 +182,10 @@ export class MobileOverviewService {
             COUNT(*) FILTER (WHERE s.status = 'VALIDATED')::int AS validated,
             COUNT(*) FILTER (WHERE s.status = 'RETURNED')::int AS returned,
             COUNT(*) FILTER (WHERE s.status = 'REJECTED')::int AS rejected,
-            COUNT(*) FILTER (WHERE s.gps_lat IS NOT NULL)::int AS geolocated,
+            -- GPS sits in the gps_* columns (old sync) or in a geo-point answer { lat, lng }
+            COUNT(*) FILTER (WHERE s.gps_lat IS NOT NULL OR EXISTS (
+              SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(s.data) = 'object' THEN s.data ELSE '{}'::jsonb END) AS g(k, v)
+              WHERE jsonb_typeof(g.v) = 'object' AND g.v ? 'lat'))::int AS geolocated,
             COUNT(DISTINCT s.submitted_by) FILTER (WHERE s.submitted_at >= NOW() - INTERVAL '30 days')::int AS collectors,
             COUNT(DISTINCT t.country_code) FILTER (WHERE s.submitted_at >= NOW() - INTERVAL '30 days')::int AS countries
           FROM public.submissions s
@@ -194,18 +206,23 @@ export class MobileOverviewService {
                  COUNT(*) OVER ()::int AS active_total
           FROM public.collection_campaigns c
           LEFT JOIN public.submissions s ON s.campaign_id = c.id AND ${inScope}
-          WHERE c.status = 'ACTIVE'
+          WHERE c.status = 'ACTIVE' AND NOT ${isHistorical('c')}
             AND ($2::text[] IS NULL OR CASE
                   WHEN jsonb_typeof(c.target_countries) = 'array'
                     THEN jsonb_array_length(c.target_countries) = 0 OR c.target_countries ?| $2::text[]
                   ELSE TRUE END)
           GROUP BY c.id
+          -- Campaigns open to everyone only count once the scope has sent fiches to them
+          HAVING COUNT(s.id) > 0 OR CASE
+            WHEN jsonb_typeof(c.target_countries) = 'array' THEN c.target_countries ?| $2::text[]
+            ELSE FALSE END
           ORDER BY submissions7d DESC, submissions DESC, c.created_at DESC
           LIMIT 8`, [ids, codes]),
 
         scope.level === 'MEMBER_STATE'
           ? this.pool.query(`
-              SELECT g.id::text AS code, g.name, COALESCE(NULLIF(g.name_fr, ''), g.name) AS name_fr, COUNT(*)::int AS count
+              SELECT MIN(g.id::text) AS code, MIN(g.name) AS name,
+                     MIN(COALESCE(NULLIF(g.name_fr, ''), g.name)) AS name_fr, COUNT(*)::int AS count
               FROM public.submissions s
               CROSS JOIN LATERAL (
                 SELECT e.v ->> 'level_1' AS admin1
@@ -215,7 +232,8 @@ export class MobileOverviewService {
               ) a
               JOIN public.geo_entities g ON g.id::text = a.admin1
               WHERE ${inScope}
-              GROUP BY g.id, g.name, g.name_fr
+              -- Old and redrawn divisions can share a name (Burundi 2025): one line per name
+              GROUP BY lower(g.name)
               ORDER BY count DESC LIMIT 8`, [ids])
           : this.pool.query(`
               SELECT UPPER(t.country_code) AS code, t.name, t.name AS name_fr, COUNT(*)::int AS count
@@ -255,7 +273,7 @@ export class MobileOverviewService {
 
     const rowsOf = (r: PromiseSettledResult<{ rows: any[] }>, label: string): any[] => {
       if (r.status === 'fulfilled') return r.value.rows;
-      console.error(`[MobileOverview] ${label} query failed:`, r.reason);
+      console.error(`[MobileOverview] ${label} query failed: ${(r.reason as Error)?.message ?? r.reason}`);
       return [];
     };
 

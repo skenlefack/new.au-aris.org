@@ -138,8 +138,10 @@ fun HomeDashboardScreen(
             item(key = "kpis") { KpiGrid(overview, section) }
             item(key = "activity") { ActivityCard(overview, section) }
             item(key = "pipeline") { PipelineCard(overview, section) }
-            if (overview.campaigns.isNotEmpty()) {
-                item(key = "campaigns") { CampaignsSection(overview.campaigns, onCampaignClick) }
+            // Campaigns with fiches first; open ones still empty only when nothing has started yet
+            val campaigns = overview.campaigns.filter { it.submissions > 0 }.ifEmpty { overview.campaigns.take(3) }
+            if (campaigns.isNotEmpty()) {
+                item(key = "campaigns") { CampaignsSection(campaigns, onCampaignClick) }
             }
             if (overview.coverage.items.isNotEmpty()) {
                 item(key = "coverage") { CoverageCard(overview, section) }

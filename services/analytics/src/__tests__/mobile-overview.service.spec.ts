@@ -89,6 +89,20 @@ describe('MobileOverviewService', () => {
     expect(data.me).toMatchObject({ total: 4, returned: 1, activeDays30d: 2, lastSubmittedAt: '2026-12-12T10:00:00.000Z' });
   });
 
+  it('keeps the bulk-loaded ARIS 3 history out of every live figure', async () => {
+    const { service, pool } = makeService(fakeDb);
+    await service.getOverview({ userId: 'u1', tenantId: 'au', tenantLevel: 'CONTINENTAL' });
+
+    const live = pool.query.mock.calls
+      .map(([sql]) => String(sql))
+      .filter((sql) => sql.includes('public.submissions s') && !sql.includes('WHERE submitted_by = $1'));
+    expect(live.length).toBeGreaterThanOrEqual(5);
+    for (const sql of live) {
+      expect(sql).toContain('805e4141-dc1c-4f82-b7e0-686c1efacee9');
+      expect(sql).toContain("ILIKE '%historique%'");
+    }
+  });
+
   it('serves the scope part from cache but always recomputes the personal part', async () => {
     const { service, pool } = makeService(fakeDb);
     await service.getOverview({ userId: 'u1', tenantId: REC_ID, tenantLevel: 'REC' });
