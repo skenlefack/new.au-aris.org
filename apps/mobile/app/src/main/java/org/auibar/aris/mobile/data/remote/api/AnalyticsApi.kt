@@ -5,6 +5,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import org.auibar.aris.mobile.data.remote.dto.MobileOverview
 import org.auibar.aris.mobile.data.remote.dto.SafeApiResponse
 import org.auibar.aris.mobile.data.remote.dto.BeneficiariesByCountryResponse
 import org.auibar.aris.mobile.data.remote.dto.KpiResponse
@@ -105,6 +106,11 @@ class AnalyticsApi @Inject constructor(
 
     suspend fun getDomainKpis(domainKey: String): SafeApiResponse<KpiResponse> {
         return client.get("/api/v1/analytics/$domainKey/kpis").body()
+    }
+
+    /** Home dashboard in one call: live data scoped to the user's tenant + personal activity. */
+    suspend fun getMobileOverview(): SafeApiResponse<MobileOverview> {
+        return client.get("/api/v1/analytics/mobile/overview").body()
     }
 
     suspend fun getDashboardCharts(): SafeApiResponse<DashboardChartsResponse> {

@@ -350,8 +350,17 @@ fun ArisNavGraph(
 
             composable(ArisRoutes.HOME) {
                 HomeDashboardScreen(
-                    onReports = {
-                        navController.navigate(ArisRoutes.REPORTS)
+                    onCollect = {
+                        navController.navigate(ArisRoutes.CAMPAIGNS) { launchSingleTop = true }
+                    },
+                    onMyFiches = {
+                        navController.navigate(ArisRoutes.SUBMISSIONS) { launchSingleTop = true }
+                    },
+                    onValidate = {
+                        navController.navigate(ArisRoutes.VALIDATION) { launchSingleTop = true }
+                    },
+                    onCampaignClick = { campaignId ->
+                        navController.navigate(ArisRoutes.campaignDetail(campaignId))
                     },
                 )
             }

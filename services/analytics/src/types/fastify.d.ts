@@ -4,6 +4,7 @@ import type { CrossDomainService } from '../services/cross-domain.service';
 import type { AggregationService } from '../services/aggregation.service';
 import type { DomainAggregationService } from '../services/domain-aggregation.service';
 import type { DbStatsService } from '../services/db-stats.service';
+import type { MobileOverviewService } from '../services/mobile-overview.service';
 import type { IndicatorService } from '../indicators/indicator.service';
 import type { FormulaEvaluator } from '../indicators/formula-evaluator';
 import type { DashboardService } from '../dashboards/dashboard.service';
@@ -20,6 +21,7 @@ declare module 'fastify' {
     aggregationService: AggregationService;
     domainAggregationService: DomainAggregationService;
     dbStatsService: DbStatsService;
+    mobileOverviewService: MobileOverviewService;
     indicatorService: IndicatorService;
     formulaEvaluator: FormulaEvaluator;
     dashboardService: DashboardService;

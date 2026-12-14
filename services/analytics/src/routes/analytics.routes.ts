@@ -328,6 +328,16 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     return reply.code(200).send({ data });
   });
 
+  // ── Mobile home dashboard: live data scoped to the caller's tenant, in one call ──
+
+  app.get(`${PREFIX}/mobile/overview`, {
+    preHandler: [app.authHookFn, tenantHook()],
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
+    const user = (request as any).user as AuthenticatedUser;
+    const data = await app.mobileOverviewService.getOverview(user);
+    return reply.code(200).send({ data });
+  });
+
   // ── Submissions by domain (mobile dashboard) ──
 
   app.get(`${PREFIX}/submissions/by-domain`, {

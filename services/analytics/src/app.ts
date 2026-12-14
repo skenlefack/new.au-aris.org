@@ -10,6 +10,7 @@ import { DomainAggregationService } from './services/domain-aggregation.service'
 import { HealthKpiService } from './services/health-kpi.service';
 import { CrossDomainService } from './services/cross-domain.service';
 import { DbStatsService } from './services/db-stats.service';
+import { MobileOverviewService } from './services/mobile-overview.service';
 import { registerConsumers } from './consumers/consumer-registry';
 import { registerHealthRoutes } from './routes/health.routes';
 import { registerAnalyticsRoutes } from './routes/analytics.routes';
@@ -91,6 +92,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   const crossDomainService = new CrossDomainService(redisClient);
 
   const dbStatsService = new DbStatsService(redisClient);
+  const mobileOverviewService = new MobileOverviewService(redisClient);
   const domainSummaryService = new DomainSummaryService(redisClient);
 
   app.decorate('aggregationService', aggregationService);
@@ -98,6 +100,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.decorate('healthKpiService', healthKpiService);
   app.decorate('crossDomainService', crossDomainService);
   app.decorate('dbStatsService', dbStatsService);
+  app.decorate('mobileOverviewService', mobileOverviewService);
   app.decorate('domainSummaryService', domainSummaryService);
 
   // --- Indicator service ---

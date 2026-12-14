@@ -22,6 +22,7 @@ import org.auibar.aris.mobile.data.local.entity.GeoEntity
 import org.auibar.aris.mobile.data.local.entity.SpeciesEntity
 import org.auibar.aris.mobile.data.remote.api.SyncApi
 import org.auibar.aris.mobile.data.repository.DashboardRepository
+import org.auibar.aris.mobile.data.repository.MobileOverviewRepository
 import javax.inject.Inject
 
 enum class StepStatus { WAITING, IN_PROGRESS, DONE, ERROR }
@@ -51,6 +52,7 @@ class InitialSyncViewModel @Inject constructor(
     private val campaignRefresher: CampaignRefresher,
     private val masterDataRefresher: MasterDataRefresher,
     private val dashboardRepository: DashboardRepository,
+    private val mobileOverviewRepository: MobileOverviewRepository,
     private val cachePolicy: CachePolicy,
 ) : ViewModel() {
 
@@ -212,8 +214,9 @@ class InitialSyncViewModel @Inject constructor(
                 val kpiResult = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
                     val result = dashboardRepository.getKpis(forceRefresh = true)
                     val kpiCount = result.getOrNull()?.size ?: 0
-                    val continentalResult = dashboardRepository.getContinentalKpis(forceRefresh = true)
-                    kpiCount + (continentalResult.getOrNull()?.size ?: 0)
+                    // Home dashboard of the user's tenant, kept for offline opening
+                    val overview = mobileOverviewRepository.refresh().getOrNull()
+                    kpiCount + (overview?.kpis?.submissionsTotal ?: 0)
                 }
                 updateStep(6, StepStatus.DONE, kpiResult ?: 0)
                 completedCount++
