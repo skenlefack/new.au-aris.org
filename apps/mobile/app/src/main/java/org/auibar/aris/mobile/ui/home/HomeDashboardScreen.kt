@@ -249,20 +249,43 @@ private fun HeroHeader(state: HomeDashboardUiState) {
     }
 }
 
+/** Tenant name, then "Continental View · 55 Member States" / "IGAD View · 8 Member States" / "Burundi View" */
 @Composable
 private fun ScopeLine(level: String, name: String, code: String, countryCount: Int) {
+    val locale = LocalConfiguration.current.locales[0]
     val (icon, label) = when (level) {
         "CONTINENTAL" -> "🌍" to stringResource(R.string.home_scope_continental)
-        "REC" -> "🤝" to stringResource(R.string.home_scope_rec, countryCount)
-        else -> (flagOf(code).ifEmpty { "📍" }) to stringResource(R.string.home_scope_country)
+        "REC" -> "🤝" to stringResource(R.string.home_scope_rec, code.ifBlank { name }, countryCount)
+        else -> {
+            // Short country name in the app language ("Republic of Burundi" → "Burundi")
+            val country = Locale("", code).getDisplayCountry(locale)
+                .takeIf { code.length == 2 && it.isNotBlank() && !it.equals(code, ignoreCase = true) }
+                ?: name
+            (flagOf(code).ifEmpty { "📍" }) to stringResource(R.string.home_scope_country, country)
+        }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(icon, fontSize = 16.sp)
+    if (name.isNotBlank()) {
+        Text(
+            name,
+            color = Color.White.copy(alpha = 0.8f),
+            fontSize = 12.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+    }
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.16f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(icon, fontSize = 15.sp)
         Spacer(Modifier.width(6.dp))
         Text(
-            if (name.isNotBlank()) "$name · $label" else label,
-            color = Color.White.copy(alpha = 0.9f),
+            label,
+            color = Color.White,
             fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

@@ -799,8 +799,8 @@
     <string name="home_greeting_afternoon">Bon après-midi</string>
     <string name="home_greeting_evening">Bonsoir</string>
     <string name="home_scope_continental">Vue continentale · 55 États membres</string>
-    <string name="home_scope_rec">Vue régionale · %1$d pays</string>
-    <string name="home_scope_country">Vue nationale</string>
+    <string name="home_scope_rec">Vue %1$s · %2$d États membres</string>
+    <string name="home_scope_country">Vue %1$s</string>
     <string name="home_online">En ligne</string>
     <string name="home_offline">Hors ligne</string>
     <string name="home_updated">Mis à jour %1$s</string>
