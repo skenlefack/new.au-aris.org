@@ -118,8 +118,8 @@ class TokenManager @Inject constructor(
 
     /** Server environment: PRODUCTION or STAGING */
     var serverEnvironment: String
-        get() = prefs.getString(KEY_SERVER_ENV, ServerEnvironment.PRODUCTION.name)
-            ?: ServerEnvironment.PRODUCTION.name
+        get() = prefs.getString(KEY_SERVER_ENV, org.auibar.aris.mobile.BuildConfig.DEFAULT_SERVER_ENV)
+            ?: org.auibar.aris.mobile.BuildConfig.DEFAULT_SERVER_ENV
         set(value) = prefs.edit().putString(KEY_SERVER_ENV, value).apply()
 
     val isLoggedIn: Boolean

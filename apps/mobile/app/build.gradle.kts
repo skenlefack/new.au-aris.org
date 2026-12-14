@@ -24,8 +24,8 @@ android {
         applicationId = "org.auibar.aris"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.6.1"
+        versionCode = 13
+        versionName = "1.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -39,6 +39,11 @@ android {
         buildConfigField("String", "API_BASE_URL_PROD", "\"https://au-aris.org\"")
         buildConfigField("String", "API_BASE_URL_OFFICE", "\"https://10.202.101.183\"")
         buildConfigField("String", "API_BASE_URL_STG", "\"https://test.au-aris.org\"")
+        // Server the app talks to until the user picks another one in Settings:
+        // ./gradlew assembleRelease -ParisDefaultEnv=STAGING builds the test (staging) APK
+        val defaultEnv = (project.findProperty("arisDefaultEnv") as String?)?.uppercase() ?: "PRODUCTION"
+        require(defaultEnv in listOf("PRODUCTION", "STAGING")) { "arisDefaultEnv must be PRODUCTION or STAGING" }
+        buildConfigField("String", "DEFAULT_SERVER_ENV", "\"$defaultEnv\"")
     }
 
     signingConfigs {
