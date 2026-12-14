@@ -11,6 +11,8 @@ export interface TenantNode {
   name: string;
   code: string;
   level: TenantLevel;
+  /** ISO alpha-2 code of a member-state tenant (from the tenants API) */
+  countryCode?: string | null;
   children?: TenantNode[];
 }
 

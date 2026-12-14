@@ -9,13 +9,8 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/lib/stores/auth-store';
-import {
-  useTenantStore,
-  deriveCountryCodeFromEmail,
-  findParentRec,
-} from '@/lib/stores/tenant-store';
+import { useCountryScope } from '@/lib/hooks/use-country-scope';
 import { COUNTRIES } from '@/data/countries-config';
-import { RECS } from '@/data/recs-config';
 import { GeoLocationPicker } from '@/components/geo/GeoLocationPicker';
 import { GeoPointMap } from '@/components/form-builder/renderer/GeoPointMap';
 import { GeoPolygonMap } from '@/components/form-builder/renderer/GeoPolygonMap';
@@ -151,39 +146,15 @@ function getStatusColor(v: string) {
   }
 }
 
-/** Get scoped country list based on user tenant level */
+/** Countries the user may pick, from their tenant (continental = all, REC = members, country = itself) */
 function useScopedCountries() {
-  const user = useAuthStore((s) => s.user);
-  const selectedTenant = useTenantStore((s) => s.selectedTenant);
-  const tenantTree = useTenantStore((s) => s.tenantTree);
-
+  const scope = useCountryScope();
   return useMemo(() => {
-    const tenantLevel = user?.tenantLevel ?? selectedTenant?.level;
-    const userCountryCode = deriveCountryCodeFromEmail(user?.email);
-
-    if (tenantLevel === 'MEMBER_STATE' || (!tenantLevel && userCountryCode)) {
-      const cc = userCountryCode ?? selectedTenant?.code;
-      if (cc && COUNTRIES[cc]) return { countries: [COUNTRIES[cc]], locked: true, defaultCode: cc };
-    }
-
-    if (tenantLevel === 'REC') {
-      const recCode = selectedTenant?.code?.toLowerCase();
-      const rec = recCode ? RECS[recCode] : null;
-      if (rec) {
-        const list = rec.countryCodes.map((cc) => COUNTRIES[cc]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
-        return { countries: list, locked: false, defaultCode: null as string | null };
-      }
-      if (selectedTenant?.id) {
-        const recNode = findParentRec(tenantTree, selectedTenant.id) ?? selectedTenant;
-        if (recNode?.level === 'REC' && recNode.children) {
-          const filtered = recNode.children.map((c) => COUNTRIES[c.code]).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
-          if (filtered.length > 0) return { countries: filtered, locked: false, defaultCode: null as string | null };
-        }
-      }
-    }
-
-    return { countries: Object.values(COUNTRIES).sort((a, b) => a.name.localeCompare(b.name)), locked: false, defaultCode: null as string | null };
-  }, [user, selectedTenant, tenantTree]);
+    const countries = Object.values(COUNTRIES)
+      .filter((c) => !scope.allowedCodes || scope.allowedCodes.includes(c.code))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return { countries, locked: scope.locked, defaultCode: scope.locked ? countries[0]?.code ?? null : null };
+  }, [scope]);
 }
 
 const ADMIN_ROLES = ['SUPER_ADMIN', 'CONTINENTAL_ADMIN', 'REC_ADMIN', 'NATIONAL_ADMIN'];

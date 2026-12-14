@@ -31,6 +31,7 @@ fun FormSelectField(
     error: String?,
     required: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = options.find { it.value == value }?.label ?: ""
@@ -38,12 +39,13 @@ fun FormSelectField(
     Column(modifier = modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         ExposedDropdownMenuBox(
             expanded = expanded,
-            onExpandedChange = { expanded = !expanded },
+            onExpandedChange = { if (enabled) expanded = !expanded },
         ) {
             OutlinedTextField(
                 value = selectedLabel,
                 onValueChange = {},
                 readOnly = true,
+                enabled = enabled,
                 label = { Text(if (required) "$label *" else label) },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                 isError = error != null,

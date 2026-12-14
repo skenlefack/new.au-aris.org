@@ -250,6 +250,7 @@ fun FormFillScreen(
                         speciesOptions = uiState.speciesOptions,
                         diseaseOptions = uiState.diseaseOptions,
                         countryOptions = uiState.countryOptions,
+                        countryLocked = uiState.countryLocked,
                         adminOptions = uiState.adminOptions,
                         adminFieldView = { viewModel.adminFieldView(it, uiState) },
                         masterDataOptions = uiState.masterDataOptions,

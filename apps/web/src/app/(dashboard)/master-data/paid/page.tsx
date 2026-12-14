@@ -8,6 +8,7 @@ import { useTranslations } from '@/lib/i18n/translations';
 import { ArrowLeft, Plus, Pencil, Trash2, Search, Save, X, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { COUNTRIES } from '@/data/countries-config';
+import { useCountryScope } from '@/lib/hooks/use-country-scope';
 
 // ─── Reusable Searchable Dropdown ────────────────────────────────────────────
 
@@ -249,6 +250,15 @@ const ENTITIES: EntityDef[] = [
 
 const ALL_COUNTRIES_SORTED = Object.values(COUNTRIES).sort((a, b) => a.name.localeCompare(b.name));
 
+/** Countries the user may pick, from their tenant (continental = all, REC = members, country = itself) */
+function useScopedCountryList() {
+  const scope = useCountryScope();
+  return useMemo(
+    () => scope.allowedCodes ? ALL_COUNTRIES_SORTED.filter((c) => scope.allowedCodes!.includes(c.code)) : ALL_COUNTRIES_SORTED,
+    [scope],
+  );
+}
+
 function CountrySelectField({ value, onChange, multiple }: {
   value: string[];
   onChange: (value: string[]) => void;
@@ -259,13 +269,14 @@ function CountrySelectField({ value, onChange, multiple }: {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
 
+  const scopedCountries = useScopedCountryList();
   const filtered = useMemo(() => {
-    if (!search) return ALL_COUNTRIES_SORTED;
+    if (!search) return scopedCountries;
     const q = search.toLowerCase();
-    return ALL_COUNTRIES_SORTED.filter((c) =>
+    return scopedCountries.filter((c) =>
       c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q),
     );
-  }, [search]);
+  }, [search, scopedCountries]);
 
   const toggle = (code: string) => {
     if (multiple) {
@@ -421,6 +432,7 @@ function InlineForm({ entity, entityLabel, item, onBack }: {
 }) {
   const t = useTranslations('paid');
   const isEdit = !!item;
+  const scopedCountries = useScopedCountryList();
   const createMut = useCreatePaidRef(entity.category);
   const updateMut = useUpdatePaidRef(entity.category);
 
@@ -523,7 +535,7 @@ function InlineForm({ entity, entityLabel, item, onBack }: {
                 <SearchableDropdown
                   value={(form[f.key] as string) ?? ''}
                   onChange={(v) => setForm((p) => ({ ...p, [f.key]: v }))}
-                  options={ALL_COUNTRIES_SORTED.map((c) => ({ value: c.code, label: `${c.flag} ${c.name}` }))}
+                  options={scopedCountries.map((c) => ({ value: c.code, label: `${c.flag} ${c.name}` }))}
                   placeholder="-- Select country --"
                   required={f.required}
                 />

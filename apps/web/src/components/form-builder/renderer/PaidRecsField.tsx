@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { COUNTRIES, type CountryConfig } from '@/data/countries-config';
 import { RECS, REC_ORDER, type RecConfig } from '@/data/recs-config';
 import { X, ChevronDown } from 'lucide-react';
+import { useCountryScope } from '@/lib/hooks/use-country-scope';
 
 interface PaidRecsFieldProps {
   value: { countries: string[]; recs: string[] } | null;
@@ -83,13 +84,18 @@ export function PaidRecsField({ value, onChange, readOnly }: PaidRecsFieldProps)
   const [recDropdownOpen, setRecDropdownOpen] = React.useState(false);
   const [countrySearch, setCountrySearch] = React.useState('');
 
+  // Only the countries of the user's tenant (continental = all, REC = members, country = itself)
+  const scope = useCountryScope();
   const filteredCountries = useMemo(() => {
-    if (!countrySearch) return ALL_COUNTRIES;
+    const scoped = scope.allowedCodes
+      ? ALL_COUNTRIES.filter((c) => scope.allowedCodes!.includes(c.code))
+      : ALL_COUNTRIES;
+    if (!countrySearch) return scoped;
     const q = countrySearch.toLowerCase();
-    return ALL_COUNTRIES.filter((c) =>
+    return scoped.filter((c) =>
       c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q),
     );
-  }, [countrySearch]);
+  }, [countrySearch, scope]);
 
   return (
     <div className="space-y-4">

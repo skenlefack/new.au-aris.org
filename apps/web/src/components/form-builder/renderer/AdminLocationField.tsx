@@ -4,13 +4,12 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { MapPin, Pencil, List, ToggleLeft, ToggleRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { COUNTRIES } from '@/data/countries-config';
-import { RECS } from '@/data/recs-config';
+import { useCountryScope, intersectCountryScope } from '@/lib/hooks/use-country-scope';
 import { ADMIN_DIVISIONS } from '@/data/admin-divisions';
 import { useGeoEntities, useGeoChildren, useGeoZones } from '@/lib/api/geo-hooks';
 import { useAdminLevels, type AdminLevel } from '@/lib/api/settings-hooks';
 import { filterLevelsForCountry } from './admin-location-levels';
 import { useLocaleStore } from '@/lib/stores/locale-store';
-import { useAuthStore } from '@/lib/stores/auth-store';
 
 /** Prefix for text values that need to be created as geo entities on save */
 export const NEW_GEO_PREFIX = '__new:';
@@ -94,44 +93,21 @@ export function AdminLocationField({
   domainCode,
 }: AdminLocationFieldProps) {
   const locale = useLocaleStore((s) => s.locale);
-  const user = useAuthStore((s) => s.user);
   const [selections, setSelections] = useState<Record<string, string>>(value || {});
   // Levels manually toggled to text-input mode by the user (even when options exist)
   const [manualModeLevels, setManualModeLevels] = useState<Set<number>>(new Set());
 
-  // Determine allowed country codes based on user scope + campaign targets
+  // Allowed countries: the user's tenant scope (continental = all, REC = its members,
+  // country = itself), further restricted to the campaign's target countries
+  const scope = useCountryScope();
   const { allowedCodes, isCountryLocked } = useMemo(() => {
+    let codes = scope.allowedCodes;
     if (campaignTargetCountries && campaignTargetCountries.length > 0) {
-      if (campaignTargetCountries.length === 1) {
-        return { allowedCodes: campaignTargetCountries, isCountryLocked: true };
-      }
-      return { allowedCodes: campaignTargetCountries, isCountryLocked: false };
+      const targets = campaignTargetCountries.map((cc) => cc.toUpperCase());
+      codes = intersectCountryScope(targets, scope);
     }
-
-    if (!user) return { allowedCodes: null, isCountryLocked: false };
-
-    const effectiveLevel = user.tenantLevel
-      || (['SUPER_ADMIN', 'CONTINENTAL_ADMIN'].includes(user.role) ? 'CONTINENTAL' : undefined)
-      || (['REC_ADMIN'].includes(user.role) ? 'REC' : undefined)
-      || 'MEMBER_STATE';
-
-    if (effectiveLevel === 'MEMBER_STATE') {
-      const byTenant = Object.values(COUNTRIES).find((c) => c.tenantId === user.tenantId);
-      if (byTenant) return { allowedCodes: [byTenant.code], isCountryLocked: true };
-      const emailDomain = user.email.split('@')[1] ?? '';
-      const prefix = emailDomain.split('.')[0]?.toUpperCase();
-      if (prefix && COUNTRIES[prefix]) {
-        return { allowedCodes: [prefix], isCountryLocked: true };
-      }
-    }
-
-    if (effectiveLevel === 'REC') {
-      const rec = Object.values(RECS).find((r) => r.tenantId === user.tenantId);
-      if (rec) return { allowedCodes: rec.countryCodes, isCountryLocked: false };
-    }
-
-    return { allowedCodes: null, isCountryLocked: false };
-  }, [user, campaignTargetCountries]);
+    return { allowedCodes: codes, isCountryLocked: codes?.length === 1 };
+  }, [scope, campaignTargetCountries]);
 
   // Auto-select country for MEMBER_STATE users
   const autoSelectedRef = React.useRef(false);

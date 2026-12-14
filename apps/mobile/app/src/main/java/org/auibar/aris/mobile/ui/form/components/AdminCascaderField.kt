@@ -29,6 +29,8 @@ fun AdminCascaderField(
     error: String?,
     required: Boolean,
     modifier: Modifier = Modifier,
+    /** Country fixed by the user's tenant: shown but not editable */
+    countryLocked: Boolean = false,
 ) {
     Column(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Text(
@@ -52,6 +54,7 @@ fun AdminCascaderField(
                 onValueChange = { onLevelChange(level, it) },
                 error = null,
                 required = level in requiredLevels,
+                enabled = !(level == 0 && countryLocked),
             )
         }
         if (error != null) {

@@ -145,6 +145,7 @@ class CampaignRefresher @Inject constructor(
             val entities = response.map { it.toEntity(now) }
             campaignDao.upsertAll(entities)
             saveAdminLevels(response.flatMap { it.targetCountries }.distinct())
+            CountryScopeStore.refresh(campaignApi, refDataCacheDao, tokenManager)
             cachePolicy.markRefreshed(CachePolicy.KEY_CAMPAIGNS)
             Log.d(TAG, "Campaigns refreshed: ${entities.size} items")
         } catch (e: Exception) {

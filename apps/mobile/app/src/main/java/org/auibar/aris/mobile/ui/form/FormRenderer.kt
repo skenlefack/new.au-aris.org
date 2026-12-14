@@ -50,6 +50,7 @@ fun FormRenderer(
     speciesOptions: List<SelectOption>,
     diseaseOptions: List<SelectOption>,
     countryOptions: List<SelectOption>,
+    countryLocked: Boolean = false,
     /** Options per admin level, keyed by AdminLocation.key(fieldKey, level) */
     adminOptions: Map<String, List<SelectOption>> = emptyMap(),
     /** Levels and labels shown for an admin-location field (depends on the selected country) */
@@ -222,6 +223,7 @@ fun FormRenderer(
                             requiredLevels = if (field.required) (field.adminRequiredLevels + 0).toSet() else emptySet(),
                             error = error,
                             required = field.required,
+                            countryLocked = countryLocked,
                         )
                     }
                     FormFieldType.PHOTO_CAPTURE -> PhotoCaptureField(

@@ -34,6 +34,7 @@ import { useLocaleStore } from '@/lib/stores/locale-store';
 import { SubDomainTreeSelector } from '@/components/forms/SubDomainTreeSelector';
 import { useDomainStore } from '@/lib/stores/domain-store';
 import { useAuthStore } from '@/lib/stores/auth-store';
+import { useCountryScope } from '@/lib/hooks/use-country-scope';
 import { useTenantStore, findTenantById } from '@/lib/stores/tenant-store';
 import { useGeoEntities, useGeoZones, type GeoZone } from '@/lib/api/geo-hooks';
 import { AiSuggestionDialog } from '@/components/ai/AiSuggestionDialog';
@@ -83,31 +84,27 @@ function NewCampaignPage() {
   const tenantTree = useTenantStore((s) => s.tenantTree);
   const selectedTenantId = useTenantStore((s) => s.selectedTenantId);
 
-  const userLevel = user?.tenantLevel || 'MEMBER_STATE';
+  // Countries the user may target, from their own tenant (continental = all, REC = members, country = itself)
+  const countryScope = useCountryScope();
+  const userLevel = countryScope.level;
 
-  // Determine which country codes are in the user's scope
   const { scopeCountryCodes, scopeRecCodes, userCountryCode } = useMemo(() => {
-    if (!user || !selectedTenantId) return { scopeCountryCodes: null, scopeRecCodes: null, userCountryCode: null };
+    if (!user) return { scopeCountryCodes: null, scopeRecCodes: null, userCountryCode: null };
+    const codes = countryScope.allowedCodes;
 
     if (userLevel === 'MEMBER_STATE') {
-      // Find country code from COUNTRIES config or email
-      const byTenant = Object.values(COUNTRIES).find((c) => c.tenantId === selectedTenantId);
-      const code = byTenant?.code || user.email.split('@')[1]?.split('.')[0]?.toUpperCase() || null;
-      return { scopeCountryCodes: code ? [code] : [], scopeRecCodes: [] as string[], userCountryCode: code };
+      return { scopeCountryCodes: codes ?? [], scopeRecCodes: [] as string[], userCountryCode: codes?.[0] ?? null };
     }
 
     if (userLevel === 'REC') {
-      const rec = allRecs.find((r) => r.tenantId === selectedTenantId);
-      return {
-        scopeCountryCodes: rec?.countryCodes || [],
-        scopeRecCodes: rec ? [rec.code] : [],
-        userCountryCode: null,
-      };
+      const rec = allRecs.find((r) => r.tenantId === user.tenantId)
+        ?? allRecs.find((r) => codes && r.countryCodes.length === codes.length && codes.every((cc) => r.countryCodes.includes(cc)));
+      return { scopeCountryCodes: codes ?? [], scopeRecCodes: rec ? [rec.code] : [], userCountryCode: null };
     }
 
     // CONTINENTAL → all
     return { scopeCountryCodes: null, scopeRecCodes: null, userCountryCode: null };
-  }, [user, selectedTenantId, userLevel]);
+  }, [user, userLevel, countryScope]);
 
   // Build domain options from store (active only, excluding Knowledge)
   // Non-admin users only see their assigned domains

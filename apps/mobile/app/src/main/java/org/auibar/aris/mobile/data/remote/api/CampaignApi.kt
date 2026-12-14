@@ -457,6 +457,33 @@ class CampaignApi @Inject constructor(
         }
     }
 
+    /**
+     * ISO codes of the member-state tenants the user can see. The tenant service already scopes
+     * /tenants: a REC user gets the REC and its countries, a country user only their country.
+     * Returns null when the request failed.
+     */
+    suspend fun getTenantCountryCodes(): List<String>? {
+        return try {
+            val response = client.get("/api/v1/tenants") { parameter("limit", 100) }
+            if (response.status.value !in 200..299) {
+                Log.w(TAG, "Tenants API → HTTP ${response.status.value}")
+                return null
+            }
+            val root = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+            val data = root["data"] as? JsonArray ?: return emptyList()
+            data.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                if (o["level"]?.jsonPrimitive?.content != "MEMBER_STATE") return@mapNotNull null
+                val cc = (o["countryCode"] as? JsonPrimitive)?.content?.takeIf { it.length == 2 && it != "null" }
+                    ?: o["code"]?.jsonPrimitive?.content?.takeIf { it.length == 2 }
+                cc?.uppercase()
+            }.distinct()
+        } catch (e: Exception) {
+            Log.w(TAG, "Tenants API failed: ${e.message}")
+            null
+        }
+    }
+
     /** Load reference data options for form select fields via /ref/{type}/for-select. */
     suspend fun getRefDataForSelect(type: String): List<RefDataSelectItem> {
         return try {

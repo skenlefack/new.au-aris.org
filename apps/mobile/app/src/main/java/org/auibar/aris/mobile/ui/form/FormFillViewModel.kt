@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.auibar.aris.mobile.data.cache.AdminLevelStore
+import org.auibar.aris.mobile.data.cache.CountryScopeStore
 import org.auibar.aris.mobile.data.cache.effectiveFormId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -62,6 +63,8 @@ data class FormFillUiState(
     val speciesOptions: List<SelectOption> = emptyList(),
     val diseaseOptions: List<SelectOption> = emptyList(),
     val countryOptions: List<SelectOption> = emptyList(),
+    /** Single country allowed by the user's tenant: preset and read-only (web AdminLocationField) */
+    val countryLocked: Boolean = false,
     /** Options of each admin-location level, keyed by AdminLocation.key(fieldKey, level) */
     val adminOptions: Map<String, List<SelectOption>> = emptyMap(),
     /** Admin levels configured per country ISO code (empty list = no configuration) */
@@ -198,12 +201,15 @@ class FormFillViewModel @Inject constructor(
                     Log.d(TAG, "Applied ${defaultValues.size} default values")
                 }
 
-                // Load geo options — try API first, fallback to local Room
-                val countries = loadCountries()
+                // Load geo options — try API first, fallback to local Room — limited to the countries
+                // of the user's tenant (continental: all, REC: its members, country: itself)
+                val allowedCountries = CountryScopeStore.allowedCodes(campaignApi, refDataCacheDao, tokenManager)
+                val countries = loadCountries().filter { allowedCountries == null || it.value in allowedCountries }
+                val countryLocked = allowedCountries != null && countries.size == 1
 
                 // Load master data options for all unique masterDataTypes in the form
                 val masterDataTypes = fields.mapNotNull { it.masterDataType }.distinct()
-                val masterDataOptions = loadMasterDataOptions(masterDataTypes)
+                val masterDataOptions = scopeCountryOptions(loadMasterDataOptions(masterDataTypes), allowedCountries)
 
                 // Also put species/diseases from master data into the classic fields
                 val speciesOptions = masterDataOptions["species"] ?: speciesDao.getAll().map {
@@ -222,9 +228,14 @@ class FormFillViewModel @Inject constructor(
                     speciesOptions = speciesOptions,
                     diseaseOptions = diseaseOptions,
                     countryOptions = countries,
+                    countryLocked = countryLocked,
                     masterDataOptions = masterDataOptions,
                 )
-                editing?.data?.let { prefill(it, fields) }
+                if (editing?.data != null) {
+                    prefill(editing.data, fields)
+                } else if (countryLocked) {
+                    presetCountry(fields, countries.single().value)
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "loadForm failed: ${e.message}")
                 _uiState.value = _uiState.value.copy(isLoading = false)
@@ -319,6 +330,40 @@ class FormFillViewModel @Inject constructor(
             val children = loadGeoChildren(parentId, next, countryId)
             _uiState.value = _uiState.value.copy(
                 adminOptions = _uiState.value.adminOptions + (AdminLocation.key(fieldKey, next) to children),
+            )
+        }
+    }
+
+    /** Country select lists from ref data ("geo", "countries") keep only the allowed countries. */
+    private fun scopeCountryOptions(
+        options: Map<String, List<SelectOption>>,
+        allowed: Set<String>?,
+    ): Map<String, List<SelectOption>> {
+        if (allowed == null) return options
+        val isoById = countryIdByCode.entries.associate { (iso, id) -> id to iso }
+        return options.mapValues { (type, list) ->
+            if (type != "geo" && type != "countries") return@mapValues list
+            list.filter { opt ->
+                val iso = isoById[opt.value] ?: opt.value.uppercase().takeIf { it in countryIdByCode }
+                iso == null || iso in allowed
+            }
+        }
+    }
+
+    /** Country-tenant user: the admin-location fields start on their country, with its first level loaded. */
+    private suspend fun presetCountry(fields: List<FormField>, code: String) {
+        val adminFields = fields.filter { it.type == FormFieldType.ADMIN_CASCADER && 0 in it.adminLevels }
+        if (adminFields.isEmpty()) return
+        _uiState.value = _uiState.value.copy(
+            values = _uiState.value.values + adminFields.associate { AdminLocation.key(it.key, 0) to code },
+        )
+        loadAdminLevels(code)
+        val countryId = countryIdByCode[code] ?: return
+        adminFields.forEach { field ->
+            val next = adminFieldView(field).levels.firstOrNull { it > 0 } ?: return@forEach
+            val children = loadGeoChildren(countryId, next, countryId)
+            _uiState.value = _uiState.value.copy(
+                adminOptions = _uiState.value.adminOptions + (AdminLocation.key(field.key, next) to children),
             )
         }
     }

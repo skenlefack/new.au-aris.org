@@ -37,6 +37,7 @@ import { TableSkeleton } from '@/components/ui/Skeleton';
 import { useTranslations } from '@/lib/i18n/translations';
 import { SubDomainTreeSelector } from '@/components/forms/SubDomainTreeSelector';
 import { useDomainStore } from '@/lib/stores/domain-store';
+import { useCountryScope } from '@/lib/hooks/use-country-scope';
 
 const FREQUENCY_OPTIONS = [
   { value: 'one_time', tKey: 'oneTime' },
@@ -70,6 +71,12 @@ function toDateInputValue(dateStr: string | undefined): string {
 const EXCLUDED_DOMAINS = new Set(['knowledge-hub']);
 
 export default function EditCampaignPage() {
+  // Countries the user may target, from their own tenant (continental = all, REC = members, country = itself)
+  const countryScope = useCountryScope();
+  const scopedCountryList = useMemo(
+    () => countryScope.allowedCodes ? countryList.filter((c) => countryScope.allowedCodes!.includes(c.code)) : countryList,
+    [countryScope],
+  );
   const router = useRouter();
   const params = useParams();
   const t = useTranslations('collecte');
@@ -216,7 +223,7 @@ export default function EditCampaignPage() {
     if (recs.length > 0) {
       const recCountryCodes = new Set(recs.flatMap((r) => r.countryCodes));
       const existing = new Set(selectedCountries.map((c) => c.code));
-      const toAdd = countryList.filter((c) => recCountryCodes.has(c.code) && !existing.has(c.code));
+      const toAdd = scopedCountryList.filter((c) => recCountryCodes.has(c.code) && !existing.has(c.code));
       if (toAdd.length > 0) setSelectedCountries((prev) => [...prev, ...toAdd]);
     }
   };
@@ -585,7 +592,7 @@ export default function EditCampaignPage() {
           </h2>
           <p className="text-xs text-gray-500 dark:text-gray-400">{t('selectTargetCountries')}</p>
           <MultiSearchCombobox<CountryConfig>
-            value={selectedCountries} onChange={setSelectedCountries} items={countryList}
+            value={selectedCountries} onChange={setSelectedCountries} items={scopedCountryList}
             labelKey={(c) => `${c.flag} ${c.name}`} idKey={(c) => c.code} filterKey={(c) => `${c.name} ${c.code} ${c.nameFr}`}
             placeholder={t('searchCountries')} allLabel={t('allCountries')}
             renderItem={(c) => (<span className="flex items-center gap-2"><span>{c.flag}</span><span>{c.name}</span><span className="text-gray-400">{c.code}</span></span>)}
